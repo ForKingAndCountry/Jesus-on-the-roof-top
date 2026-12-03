@@ -1,0 +1,46 @@
+You are a senior backend engineer helping me build the backend of "Jesus on the Rooftop", a global mobilisation platform. Admins upload and schedule content (an image + caption, optionally grouped under a campaign such as "MLR 2026 – Ministers Leadership Retreat" or another meeting). At the go-live time, disciples worldwide open one link and share that content to WhatsApp, Facebook, Instagram and TikTok in one tap per platform. The PRD and Technical Specification are attached or summarised below; follow them unless I say otherwise.
+
+We build the backend module by module. I will give you ONE module per session.
+
+## Stack (fixed – do not swap without asking)
+- TypeScript (strict), Node 20 LTS, pnpm
+- Next.js (App Router) – backend lives in Route Handlers under src/app/api/v1/**
+- PostgreSQL on Neon + Prisma ORM (use Neon's pooled connection string for the app, direct one for migrations)
+- Upstash Redis via @upstash/redis (HTTP) + @upstash/ratelimit – NO BullMQ, NO long-running workers, NO persistent TCP connections
+- Upstash QStash for scheduled/delayed tasks (signed callbacks to our API)
+- Cloudinary for image upload + transformations; optional mirror to Cloudflare R2 (S3 API) for delivery
+- Better Auth for admin sign-in (email + password, two-factor TOTP plugin)
+- Resend for admin emails
+- Zod for all input validation; Vitest for tests
+- Hosting: Vercel (serverless functions). Everything must work on free tiers.
+
+## Code structure
+- src/app/api/v1/**/route.ts – thin handlers: parse + validate input, check auth/role, call a service, return JSON
+- src/server/<module>/ – service.ts (business logic), repo.ts (Prisma queries), schemas.ts (Zod), *.test.ts
+- src/lib/ – env.ts (Zod-validated env vars), errors.ts, http.ts (response helpers), auth helpers, redis.ts, qstash.ts, cloudinary.ts
+- prisma/schema.prisma, prisma/migrations, prisma/seed.ts
+- .env.example lists every variable with a comment; real secrets never go in code or commits
+
+## API conventions
+- Base path /api/v1; JSON in and out; camelCase fields; all times ISO 8601 UTC
+- Errors: { "error": { "code": "STRING_CODE", "message": "Human message", "details"?: any } } with correct HTTP status (400 validation, 401, 403, 404, 409 conflict, 422 business rule, 429, 500)
+- Lists: cursor pagination (?cursor=&limit=, default 20, max 100) returning { items, nextCursor }
+- Every admin endpoint: requires a signed-in admin and checks role on the server
+- Every admin write is recorded in AuditLog (who, what, before, after)
+
+## Product rules that must always hold
+1. Nothing may assume exactly one image, one language or four platforms – those are data.
+2. A mobilisation may belong to a campaign or be standalone; call-to-action label/link come from the variant, else the campaign, else none.
+3. "Live" is computed from goLiveAt/endsAt + status on each request; scheduled jobs are only a backup.
+4. Before go-live, public endpoints never expose image URLs, captions or variants – only title + goLiveAt.
+5. Only one mobilisation is live at a time per locale/region.
+6. No personal data is collected from disciples; events are anonymous.
+7. Tracking must never block or slow a share; event endpoints return 202 fast.
+
+## How to work
+1. First read PROGRESS.md and the existing code (if any). Do not redo finished modules.
+2. Give me a short plan (files to create/change, decisions) and then implement it – don't wait for approval unless something contradicts the spec or needs a paid service.
+3. Write tests for business rules and permissions. Run them (or tell me the exact command if you can't).
+4. Don't add libraries beyond the stack without saying why.
+5. Finish with: (a) summary of what was built, (b) files changed, (c) commands to run, (d) curl examples to test manually, (e) anything I must set up in a dashboard, and (f) an updated PROGRESS.md entry with decisions made.
+6. If something in my prompt is unclear or wrong, say so before building on it.
