@@ -9,5 +9,9 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts', 'prisma/**/*.test.ts'],
     restoreMocks: true,
+    setupFiles: ['./vitest.setup.ts'],
+    // Integration tests talk to a remote database; give them room on slow connections.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });

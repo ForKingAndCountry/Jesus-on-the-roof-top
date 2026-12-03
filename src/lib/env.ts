@@ -28,8 +28,10 @@ export const envSchema = z.object({
   // --- App (required now) ---
   APP_BASE_URL: req(url()),
 
-  // --- Database: Neon (Module 1) ---
-  DATABASE_URL: opt(url()),
+  // --- Database: Neon (required from Module 1) ---
+  /** Pooled connection string, used by the app at runtime. */
+  DATABASE_URL: req(url()),
+  /** Direct connection string, used only by Prisma Migrate (read in prisma.config.ts). */
   DIRECT_URL: opt(url()),
 
   // --- Admin auth: Better Auth (Module 2) ---

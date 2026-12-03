@@ -6,6 +6,9 @@ node_modules/
 out/
 next-env.d.ts
 
+# generated Prisma client (rebuilt by `prisma generate` on install)
+src/generated/
+
 # builds
 build/
 dist/

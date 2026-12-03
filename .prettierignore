@@ -4,3 +4,5 @@ coverage
 pnpm-lock.yaml
 docs/build-prompts.md
 Master Prompt
+src/generated
+prisma/migrations

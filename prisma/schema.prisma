@@ -1,0 +1,387 @@
+// Jesus on the Rooftop: data model (Technical Specification, "Data model").
+//
+// Conventions
+// - IDs: UUIDv7 strings (time-ordered, so cursor pagination by id follows creation order).
+// - Tables and columns are snake_case in Postgres (@@map / @map); camelCase in code.
+// - Every timestamp is timestamptz, stored in UTC.
+// - Nothing assumes one image, one language or four platforms: those are rows, not columns.
+// See docs/data-model.md for the ERD and the reasoning behind each rule.
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum MobilisationStatus {
+  draft
+  in_review
+  scheduled
+  live
+  ended
+  unpublished
+}
+
+enum CampaignStatus {
+  active
+  archived
+}
+
+enum MediaType {
+  image
+  video
+  text
+}
+
+enum AdminRole {
+  super_admin
+  editor
+  approver
+  analyst
+}
+
+enum ScopeType {
+  global
+  region
+  campaign
+}
+
+enum ShareOutcome {
+  started
+  fallback
+  failed
+}
+
+enum DeviceType {
+  phone
+  tablet
+  desktop
+  unknown
+}
+
+/// What the public page showed when a visit was recorded.
+enum VisitState {
+  live
+  upcoming
+  past
+  none
+}
+
+enum AdminStatus {
+  invited
+  active
+  deactivated
+}
+
+// ───────────────────────────── Content ─────────────────────────────
+
+/// A meeting or theme that groups mobilisations (e.g. "MLR 2026").
+model Campaign {
+  id              String         @id @default(uuid(7))
+  slug            String         @unique
+  /// Old slugs, kept so links in earlier posts still resolve (Module 3).
+  previousSlugs   String[]       @default([]) @map("previous_slugs")
+  name            String
+  description     String?
+  eventStartsAt   DateTime?      @map("event_starts_at") @db.Timestamptz(3)
+  eventEndsAt     DateTime?      @map("event_ends_at") @db.Timestamptz(3)
+  defaultCtaLabel String?        @map("default_cta_label")
+  defaultCtaUrl   String?        @map("default_cta_url")
+  defaultHashtags String[]       @default([]) @map("default_hashtags")
+  status          CampaignStatus @default(active)
+  archivedAt      DateTime?      @map("archived_at") @db.Timestamptz(3)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  mobilisations Mobilisation[]
+
+  @@index([status])
+  @@map("campaigns")
+}
+
+/// One mobilisation moment. campaignId null = standalone post.
+model Mobilisation {
+  id                 String             @id @default(uuid(7))
+  campaignId         String?            @map("campaign_id")
+  slug               String             @unique
+  previousSlugs      String[]           @default([]) @map("previous_slugs")
+  title              String
+  status             MobilisationStatus @default(draft)
+  /// Null while a draft has no time yet; required before submit (Module 5).
+  goLiveAt           DateTime?          @map("go_live_at") @db.Timestamptz(3)
+  /// Null = open-ended (stays live until replaced or unpublished).
+  endsAt             DateTime?          @map("ends_at") @db.Timestamptz(3)
+  /// Higher wins when two live windows would compete (AD-09 safety net).
+  priority           Int                @default(0)
+  /// Recommended share window; null = use the shareWindowMinutes setting.
+  shareWindowMinutes Int?               @map("share_window_minutes")
+  /// Null = created by the system/seed.
+  createdById        String?            @map("created_by_id")
+  approvedById       String?            @map("approved_by_id")
+  approvedAt         DateTime?          @map("approved_at") @db.Timestamptz(3)
+  publishedAt        DateTime?          @map("published_at") @db.Timestamptz(3)
+  unpublishedAt      DateTime?          @map("unpublished_at") @db.Timestamptz(3)
+  /// QStash message IDs of the pending go-live / end jobs (Module 6).
+  goLiveJobId        String?            @map("go_live_job_id")
+  endJobId           String?            @map("end_job_id")
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  campaign   Campaign?         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  createdBy  Admin?            @relation("MobilisationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy Admin?            @relation("MobilisationApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  variants   Variant[]
+  comments   ApprovalComment[]
+
+  @@index([status, goLiveAt])
+  @@index([campaignId])
+  @@map("mobilisations")
+}
+
+/// A language/region version of a mobilisation. regionCode null = global.
+/// CTA fields null = fall back to the campaign's defaults.
+model Variant {
+  id             String   @id @default(uuid(7))
+  mobilisationId String   @map("mobilisation_id")
+  locale         String
+  regionCode     String?  @map("region_code")
+  isDefault      Boolean  @default(false) @map("is_default")
+  caption        String   @default("")
+  hashtags       String[] @default([])
+  ctaLabel       String?  @map("cta_label")
+  ctaUrl         String?  @map("cta_url")
+  altText        String?  @map("alt_text")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  mobilisation Mobilisation @relation(fields: [mobilisationId], references: [id], onDelete: Cascade)
+  mediaItems   MediaItem[]
+
+  // Unique on (mobilisation, locale, region). Postgres treats NULLs as distinct, so a plain
+  // unique index would allow two global ("en", null) variants; two partial indexes close that gap.
+  @@unique([mobilisationId, locale, regionCode], map: "variants_mobilisation_locale_region_key", where: raw("region_code IS NOT NULL"))
+  @@unique([mobilisationId, locale], map: "variants_mobilisation_locale_global_key", where: raw("region_code IS NULL"))
+  // Exactly one default per mobilisation: at most one here, at least one in the service layer.
+  @@unique([mobilisationId], map: "variants_one_default_per_mobilisation", where: raw("is_default"))
+  @@index([mobilisationId])
+  @@map("variants")
+}
+
+/// A piece of content inside a variant, in display order. Phase 1 uses one image.
+model MediaItem {
+  id        String    @id @default(uuid(7))
+  variantId String    @map("variant_id")
+  type      MediaType @default(image)
+  position  Int
+  assetId   String    @map("asset_id")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  variant Variant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  asset   Asset   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([variantId, position])
+  @@index([assetId])
+  @@map("media_items")
+}
+
+/// A stored file and its renditions. renditions JSON: see src/server/media/renditions.ts.
+model Asset {
+  id          String   @id @default(uuid(7))
+  provider    String   @default("cloudinary")
+  /// Storage key of the original (Cloudinary public_id); random, unguessable.
+  originalKey String   @unique @map("original_key")
+  mimeType    String   @map("mime_type")
+  width       Int
+  height      Int
+  bytes       Int
+  checksum    String?
+  renditions  Json     @default("{}")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy  Admin?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  mediaItems MediaItem[]
+
+  @@map("assets")
+}
+
+/// A share target, configured from the admin. methods JSON: see src/server/platforms/share-methods.ts.
+model Platform {
+  id        String   @id @default(uuid(7))
+  key       String   @unique
+  label     String
+  enabled   Boolean  @default(true)
+  position  Int
+  /// Ordered list of share methods, best first.
+  methods   Json     @default("[]")
+  /// Translation key for the on-screen hint (e.g. "Choose Instagram, then paste your caption").
+  hintKey   String?  @map("hint_key")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([enabled, position])
+  @@map("platforms")
+}
+
+// ───────────────────────────── Admins and access ─────────────────────────────
+
+/// Back-office user. Also Better Auth's user table (Module 2 adds its session, account
+/// and two-factor tables; the password hash and TOTP secret live there, not here).
+model Admin {
+  id            String      @id @default(uuid(7))
+  email         String      @unique
+  name          String
+  emailVerified Boolean     @default(false) @map("email_verified")
+  image         String?
+  status        AdminStatus @default(active)
+  lastLoginAt   DateTime?   @map("last_login_at") @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  roles                 RoleAssignment[]
+  mobilisationsCreated  Mobilisation[]    @relation("MobilisationCreatedBy")
+  mobilisationsApproved Mobilisation[]    @relation("MobilisationApprovedBy")
+  assets                Asset[]
+  approvalComments      ApprovalComment[]
+  auditLogs             AuditLog[]
+
+  @@map("admins")
+}
+
+/// Role + scope. Phase 1 uses scopeType "global" with scopeId null.
+model RoleAssignment {
+  id        String    @id @default(uuid(7))
+  adminId   String    @map("admin_id")
+  role      AdminRole
+  scopeType ScopeType @default(global) @map("scope_type")
+  /// Region or campaign id when scopeType is not global.
+  scopeId   String?   @map("scope_id")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  admin Admin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  // Same NULL issue as Variant: one row per (admin, role, scope), global or scoped.
+  @@unique([adminId, role, scopeType, scopeId], map: "role_assignments_scoped_key", where: raw("scope_id IS NOT NULL"))
+  @@unique([adminId, role, scopeType], map: "role_assignments_unscoped_key", where: raw("scope_id IS NULL"))
+  @@index([adminId])
+  @@map("role_assignments")
+}
+
+/// Nations and fields: for stats now, regional scopes later.
+model Region {
+  id        String   @id @default(uuid(7))
+  /// ISO 3166-1 alpha-2 country code, or a custom field code.
+  code      String   @unique
+  name      String
+  parentId  String?  @map("parent_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  parent   Region?  @relation("RegionTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Region[] @relation("RegionTree")
+
+  @@map("regions")
+}
+
+// ───────────────────────────── Workflow and audit ─────────────────────────────
+
+model ApprovalComment {
+  id             String   @id @default(uuid(7))
+  mobilisationId String   @map("mobilisation_id")
+  adminId        String   @map("admin_id")
+  body           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  mobilisation Mobilisation @relation(fields: [mobilisationId], references: [id], onDelete: Cascade)
+  admin        Admin        @relation(fields: [adminId], references: [id], onDelete: Restrict)
+
+  @@index([mobilisationId, createdAt])
+  @@map("approval_comments")
+}
+
+/// Every admin (or system) action. adminId null = system job (e.g. scheduled go-live).
+model AuditLog {
+  id         String   @id @default(uuid(7))
+  adminId    String?  @map("admin_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  admin Admin? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([adminId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Key/value platform settings and feature flags, read at request time.
+model Setting {
+  key         String   @id
+  value       Json
+  updatedById String?  @map("updated_by_id")
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("settings")
+}
+
+// ───────────────────────────── Events (append-only, anonymous) ─────────────────────────────
+// No foreign keys: these tables take bulk inserts during a surge and will be partitioned by
+// month later; ids are copied from the request after validation (Module 9).
+// No IP addresses, names, emails or full user agents are ever stored.
+
+/// One tap on a share button.
+model ShareEvent {
+  id             String       @id @default(uuid(7))
+  campaignId     String?      @map("campaign_id")
+  mobilisationId String       @map("mobilisation_id")
+  variantId      String?      @map("variant_id")
+  platformKey    String       @map("platform_key")
+  method         String
+  outcome        ShareOutcome
+  /// From the hosting geo header, never from the client.
+  countryCode    String?      @map("country_code") @db.Char(2)
+  deviceType     DeviceType   @default(unknown) @map("device_type")
+  osFamily       String?      @map("os_family")
+  /// Random ID stored in the browser, only for de-duplicating counts.
+  anonDeviceId   String       @map("anon_device_id")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([mobilisationId, createdAt])
+  @@index([campaignId, createdAt])
+  @@map("share_events")
+}
+
+/// One page view.
+model VisitEvent {
+  id             String     @id @default(uuid(7))
+  campaignId     String?    @map("campaign_id")
+  /// Null when nothing was live, upcoming or past (state "none").
+  mobilisationId String?    @map("mobilisation_id")
+  variantId      String?    @map("variant_id")
+  state          VisitState
+  countryCode    String?    @map("country_code") @db.Char(2)
+  deviceType     DeviceType @default(unknown) @map("device_type")
+  osFamily       String?    @map("os_family")
+  /// Referrer domain only (e.g. "l.facebook.com"), never the full URL.
+  referrer       String?
+  inAppBrowser   Boolean    @default(false) @map("in_app_browser")
+  anonDeviceId   String     @map("anon_device_id")
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([mobilisationId, createdAt])
+  @@index([campaignId, createdAt])
+  @@map("visit_events")
+}

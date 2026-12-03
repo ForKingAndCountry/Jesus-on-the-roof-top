@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { EnvValidationError, parseEnv } from './env';
 
-const minimal = { APP_BASE_URL: 'http://localhost:3000' };
+const minimal = {
+  APP_BASE_URL: 'http://localhost:3000',
+  DATABASE_URL: 'postgresql://user:pass@ep-example-pooler.neon.tech/neondb?sslmode=require',
+};
 
 describe('parseEnv', () => {
   it('accepts the minimal required set and applies defaults', () => {
@@ -18,12 +21,15 @@ describe('parseEnv', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(EnvValidationError);
       expect((error as Error).message).toContain('APP_BASE_URL is required but not set');
+      expect((error as Error).message).toContain('DATABASE_URL is required but not set');
       expect((error as Error).message).toContain('.env.example');
     }
   });
 
   it('treats an empty string as missing', () => {
-    expect(() => parseEnv({ APP_BASE_URL: '  ' })).toThrowError(/APP_BASE_URL is required/);
+    expect(() => parseEnv({ ...minimal, APP_BASE_URL: '  ' })).toThrowError(
+      /APP_BASE_URL is required/,
+    );
   });
 
   it('reports invalid values with the variable name', () => {
@@ -36,7 +42,8 @@ describe('parseEnv', () => {
       parseEnv({ MEDIA_DELIVERY: 's3' });
       expect.unreachable();
     } catch (error) {
-      expect((error as EnvValidationError).problems).toHaveLength(2);
+      // APP_BASE_URL missing, DATABASE_URL missing, MEDIA_DELIVERY invalid
+      expect((error as EnvValidationError).problems).toHaveLength(3);
     }
   });
 
