@@ -6,7 +6,7 @@ first in every session. Don't redo finished modules.
 ## Module checklist
 
 - [x] **0 — Project setup** (2026-12-03)
-- [~] **1 — Database schema (Prisma + Neon)** (2026-12-03) — built; database checks pending until Neon is connected (see below)
+- [x] **1 — Database schema (Prisma + Neon)** (2026-12-03)
 - [ ] 2 — Admin sign-in, roles, audit log
 - [ ] 3 — Campaigns
 - [ ] 4 — Media upload (Cloudinary, optional R2)
@@ -49,9 +49,10 @@ Tests: unit tests for variant rules, renditions and seed data; `src/server/db.in
 checks the database rules (second default rejected, NULL-region duplicates rejected, slug
 uniqueness, cascade) against Neon. It skips itself when `DATABASE_URL` is not set (CI).
 
-Verified: typecheck, lint, 41 tests pass; 8 database tests skipped (no Neon yet).
-**Still to verify once Neon is connected:** `pnpm db:deploy`, `pnpm db:seed` twice (no
-duplicates), `pnpm test` with the 8 database tests running.
+Verified against Neon: `pnpm db:deploy` applied the init migration; `pnpm db:seed` run twice
+(second run created 0 platforms / 0 settings, sample draft "already there"); all 49 tests pass
+including the 8 database tests; health returns 200 with the database configured.
+Vitest config renamed to `vitest.config.mts` (silences Vite's ESM-config warning).
 
 ## Decisions
 
