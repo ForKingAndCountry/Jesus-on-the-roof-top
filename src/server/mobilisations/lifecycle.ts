@@ -12,17 +12,21 @@ import { can, type Permission, type RoleGrant } from '@/lib/auth/permissions';
  *
  * - approvalRequired = false: submit goes straight to scheduled; editing a scheduled one keeps it
  *   scheduled (and reschedules).
+ * - publish now (Module 6): scheduled → live at once; unpublish: scheduled/live → unpublished.
  * - live: only approvers+ may edit (mobilisation.editLive); stays live.
  * - ended / unpublished: read-only; can be duplicated into a new draft.
  * - delete: drafts only.
  */
-export type LifecycleAction = 'edit' | 'submit' | 'approve' | 'return' | 'delete' | 'duplicate';
+export type LifecycleAction =
+  'edit' | 'submit' | 'approve' | 'return' | 'publishNow' | 'unpublish' | 'delete' | 'duplicate';
 
 export const LIFECYCLE_ACTIONS: readonly LifecycleAction[] = [
   'edit',
   'submit',
   'approve',
   'return',
+  'publishNow',
+  'unpublish',
   'delete',
   'duplicate',
 ];
@@ -63,10 +67,28 @@ const RULES: Record<MobilisationStatus, Partial<Record<LifecycleAction, Rule>>> 
       approvalRequired
         ? { to: 'in_review', permission: 'mobilisation.write', schedules: false, unschedules: true }
         : { to: 'scheduled', permission: 'mobilisation.write', schedules: true },
+    publishNow: () => ({
+      to: 'live',
+      permission: 'mobilisation.publish',
+      schedules: false,
+      unschedules: true,
+    }),
+    unpublish: () => ({
+      to: 'unpublished',
+      permission: 'mobilisation.publish',
+      schedules: false,
+      unschedules: true,
+    }),
     duplicate: () => ({ to: 'draft', permission: 'mobilisation.write', schedules: false }),
   },
   live: {
     edit: () => ({ to: 'live', permission: 'mobilisation.editLive', schedules: false }),
+    unpublish: () => ({
+      to: 'unpublished',
+      permission: 'mobilisation.publish',
+      schedules: false,
+      unschedules: true,
+    }),
     duplicate: () => ({ to: 'draft', permission: 'mobilisation.write', schedules: false }),
   },
   ended: {
@@ -82,6 +104,8 @@ const WHY_NOT: Partial<Record<LifecycleAction, string>> = {
   submit: 'Only drafts can be submitted for review.',
   approve: 'Only mobilisations waiting for review can be approved.',
   return: 'Only mobilisations waiting for review can be returned.',
+  publishNow: 'Only approved (scheduled) mobilisations can be published now.',
+  unpublish: 'Only scheduled or live mobilisations can be unpublished.',
   delete: 'Only drafts can be deleted.',
 };
 

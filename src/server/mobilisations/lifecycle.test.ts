@@ -34,13 +34,31 @@ const BOOK: Record<
     return: ['draft', 'approver'],
     duplicate: ['draft', 'editor'],
   },
-  scheduled: { edit: ['in_review', 'editor'], duplicate: ['draft', 'editor'] },
-  live: { edit: ['live', 'approver'], duplicate: ['draft', 'editor'] },
+  scheduled: {
+    edit: ['in_review', 'editor'],
+    publishNow: ['live', 'approver'],
+    unpublish: ['unpublished', 'approver'],
+    duplicate: ['draft', 'editor'],
+  },
+  live: {
+    edit: ['live', 'approver'],
+    unpublish: ['unpublished', 'approver'],
+    duplicate: ['draft', 'editor'],
+  },
   ended: { duplicate: ['draft', 'editor'] },
   unpublished: { duplicate: ['draft', 'editor'] },
 };
 
-const ACTIONS: LifecycleAction[] = ['edit', 'submit', 'approve', 'return', 'delete', 'duplicate'];
+const ACTIONS: LifecycleAction[] = [
+  'edit',
+  'submit',
+  'approve',
+  'return',
+  'publishNow',
+  'unpublish',
+  'delete',
+  'duplicate',
+];
 const rank = (r: AdminRole) => ROLES.indexOf(r);
 
 describe('state machine: every status × action × role (approval on)', () => {
@@ -119,13 +137,17 @@ describe('scheduling side effects', () => {
     expect(plan('live', 'edit', { approvalRequired: false }).to).toBe('live');
   });
 
-  it('no other action touches the schedule', () => {
+  it('only these actions touch the schedule', () => {
     for (const status of STATUSES) {
       for (const action of ACTIONS) {
         if (!BOOK[status][action]) continue;
         const p = plan(status, action, { approvalRequired: true });
         const schedules = status === 'in_review' && action === 'approve';
-        const unschedules = status === 'scheduled' && action === 'edit';
+        // Leaving "scheduled" (edit back to review, publish now, unpublish) or live (unpublish)
+        // cancels pending jobs.
+        const unschedules =
+          (status === 'scheduled' && ['edit', 'publishNow', 'unpublish'].includes(action)) ||
+          (status === 'live' && action === 'unpublish');
         expect([p.schedules, p.unschedules]).toEqual([schedules, unschedules]);
       }
     }
@@ -141,6 +163,8 @@ describe('allowedActions (admin UI buttons)', () => {
       submit: false,
       approve: false,
       return: false,
+      publishNow: false,
+      unpublish: false,
       delete: false,
       duplicate: true,
     });

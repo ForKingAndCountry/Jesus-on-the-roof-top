@@ -11,7 +11,7 @@ first in every session. Don't redo finished modules.
 - [x] **3 — Campaigns** (2026-12-04)
 - [x] **4 — Media upload (Cloudinary, optional R2)** (2026-12-04) — real upload to be checked once Cloudinary keys are set
 - [x] **5 — Mobilisations, variants, approval** (2026-12-04)
-- [ ] 6 — Scheduling, publish, unpublish (QStash)
+- [x] **6 — Scheduling, publish, unpublish (QStash)** (2026-12-04) — reconcile schedule to be created after the first deploy
 - [ ] 7 — Public API
 - [ ] 8 — Platforms and settings
 - [ ] 9 — Event tracking and rate limiting
@@ -158,6 +158,34 @@ selection, serializer (exact shape, upcoming hides content, no internal ids leak
 Verified: typecheck, lint, 396 unit tests, 13 mobilisation integration tests pass (dev branch).
 The scheduling lock uses `$executeRaw` (the Neon adapter can't decode Postgres `void`).
 
+### Module 6 — Scheduling, publish, unpublish (2026-12-04)
+
+Built (details, the 60-second guarantee and local testing in `docs/scheduling.md`):
+
+- `src/lib/qstash.ts`: publish/cancel delayed messages, signature verification (real
+  `Receiver`, `devMode: false`, URL from `APP_BASE_URL`).
+- `src/server/scheduling/isLive.ts`: `visibleState()` / `isLive()` / `targetStatus()` — the one
+  decision about live-ness (Module 7 must use it).
+- `src/server/scheduling/service.ts`: `scheduleJobs` / `cancelJobs` (behind Module 5's hooks,
+  now implemented), idempotent `runGoLiveJob` / `runEndJob`, `reconcile` (fixes statuses,
+  re-creates missing go-live jobs), cache purge + image warm-up + R2 mirror on go-live.
+- `POST /api/v1/internal/jobs/go-live | end | reconcile` (QStash-signed only, else 401).
+- `POST /api/v1/admin/mobilisations/:id/publish-now` and `/unpublish { reason }` (approver+),
+  added to the state machine.
+- `src/server/scheduling/cache.ts`: tags `current`, `mobilisation:<slug>`, `campaign:<slug>`
+  (incl. old slugs), purged with `revalidateTag(tag, { expire: 0 })`.
+- `scripts/setup-qstash.ts` (`pnpm qstash:setup`): the 5-minute reconcile schedule.
+
+Tests: live-ness with a fake clock, cache tags, real signature verification (genuine, wrong key,
+changed body, other endpoint, expired); `scheduling.integration.test.ts` against Neon with a fake
+queue and clock: on time, twice, late, stale after reschedule, never arrives (reconcile),
+missing jobs re-created, reschedule cancels old jobs, publish now, unpublish while live, 401
+for unsigned calls.
+
+Verified: typecheck, lint, all unit tests, 9 scheduling + 13 mobilisation integration tests pass
+(dev branch). One earlier run failed mid-way on a dropped Neon WebSocket connection from this
+machine; the re-run passed unchanged.
+
 ## Decisions
 
 | #   | Date       | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                 | Why                                                                                                                                                                       |
@@ -213,8 +241,17 @@ The scheduling lock uses `$executeRaw` (the Neon adapter can't decode Postgres `
 | D49 | 2026-12-04 | Variant/media endpoints return the **whole mobilisation** (its status may change). Media `PUT` body is `{ items: [...] }`, image only in Phase 1, max 10. Locales `xx`/`xx-YY`, regions must exist in `regions`. A live mobilisation's `goLiveAt` can't change (`422 LIVE_GO_LIVE_LOCKED`).                                                                                                                                              | One response shape for the admin UI; extensible body.                                                                                                                     |
 | D50 | 2026-12-04 | Public shape: `{ state, serverTime, mobilisation?, campaign?, next? }`; `campaign { name, slug }` is top-level (not repeated inside `mobilisation`). `captionFooter` setting is appended after a blank line. `shareWindow.endsAt` = goLiveAt + window minutes, capped at `endsAt`. Variant choice: locale+region → locale → same language → default.                                                                                     | Module 7 reuses this serializer unchanged.                                                                                                                                |
 | D51 | 2026-12-04 | Duplicating keeps the campaign link only if the campaign is still active; otherwise the copy is standalone.                                                                                                                                                                                                                                                                                                                              | Lets old content from an archived meeting be reused.                                                                                                                      |
+| D52 | 2026-12-04 | Added **`@upstash/qstash`** (in the fixed stack).                                                                                                                                                                                                                                                                                                                                                                                        | Delayed messages + signature verification.                                                                                                                                |
+| D53 | 2026-12-04 | Jobs are idempotent and checked against the row: a go-live job only acts if `goLiveAt` still equals `expectedGoLiveAt` (else `stale`), and only moves status forward (`scheduled → live → ended`, or straight to `ended` if late). Status updates are guarded by the current status. System actions are audited with `adminId = null`.                                                                                                   | Safe to run twice, late, or after a reschedule; no message de-duplication ids needed (they could swallow a re-created job).                                               |
+| D54 | 2026-12-04 | Scheduling hooks never throw after a commit: a failed QStash call is logged; reconcile re-creates missing go-live jobs every 5 minutes. Without `QSTASH_TOKEN` no jobs are created (dev); `isLive()` keeps the public view right.                                                                                                                                                                                                        | An approval must never fail because QStash is briefly down.                                                                                                               |
+| D55 | 2026-12-04 | Unpublish is allowed from `scheduled` and `live` (prompt: live) and is final; publish now only from `scheduled` (approved), re-checks the overlap rule, and 422 `ENDS_IN_PAST` if the end has passed.                                                                                                                                                                                                                                    | Pulling a scheduled post before it goes live is a real need.                                                                                                              |
+| D56 | 2026-12-04 | Cache purge uses `revalidateTag(tag, { expire: 0 })` (Next 16: never serve stale after a purge). Open-ended mobilisations replaced by a newer one keep status `live`; Module 7's selection shows the newer one.                                                                                                                                                                                                                          | Unpublish must disappear at once; ending an open-ended one would need per-locale tracking.                                                                                |
 
 ## Open questions for the owner
+
+- **Module 7 cache times vs the 60-second unpublish rule:** the prompt's `stale-while-revalidate=300`
+  on `/current` and 300 s on slug endpoints only meet 60 s while the cache purge works.
+  Recommended: `s-maxage=30, stale-while-revalidate=30` (see `docs/scheduling.md`).
 
 - Cloudflare in front of Vercel, or Vercel's CDN only? (Default: Vercel only; `/current` cache of
   30 s keeps unpublish within 60 s without an active purge.)

@@ -1,8 +1,9 @@
+import { cancelJobs, scheduleJobs } from './service';
+
 /**
- * Scheduling hooks. Module 5 calls them after the change is saved; Module 6 implements them
- * (create / cancel the QStash go-live and end jobs, mirror images to R2 when MEDIA_DELIVERY=r2).
- * They are no-ops until then: "live" is computed from the times on every request (product
- * rule 3), so nothing depends on these jobs to be correct.
+ * Called by Module 5 after a change is saved. They never throw: the approval or edit is already
+ * committed, and a failed QStash call is repaired by the 5-minute reconcile (which re-creates
+ * missing go-live jobs) while isLive() keeps the public view correct regardless.
  */
 export type ScheduledMobilisation = {
   id: string;
@@ -13,12 +14,20 @@ export type ScheduledMobilisation = {
   endJobId: string | null;
 };
 
-/** The mobilisation entered (or stayed in, with new times) the scheduled state. */
+/** Entered (or stayed in, with new times) the scheduled state: replace its jobs. */
 export async function onScheduled(m: ScheduledMobilisation): Promise<void> {
-  void m; // Module 6
+  try {
+    await scheduleJobs(m.id);
+  } catch (error) {
+    console.error('[scheduling] creating jobs failed; reconcile will retry', m.id, error);
+  }
 }
 
-/** The mobilisation left the scheduled state (edited back to review, deleted...). */
+/** Left the scheduled state (edited back to review): cancel its jobs. */
 export async function onUnscheduled(m: ScheduledMobilisation): Promise<void> {
-  void m; // Module 6
+  try {
+    await cancelJobs(m.id);
+  } catch (error) {
+    console.error('[scheduling] cancelling jobs failed', m.id, error);
+  }
 }
