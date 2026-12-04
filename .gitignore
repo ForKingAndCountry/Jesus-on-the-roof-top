@@ -33,3 +33,7 @@ coverage/
 
 # Local notes containing credentials: never commit
 other prompts for external platforms connection
+
+# curl cookie jars (contain live admin session cookies)
+jar.txt
+*.cookies

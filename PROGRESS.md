@@ -8,7 +8,7 @@ first in every session. Don't redo finished modules.
 - [x] **0 — Project setup** (2026-12-03)
 - [x] **1 — Database schema (Prisma + Neon)** (2026-12-03)
 - [x] **2 — Admin sign-in, roles, audit log** (2026-12-04) — first super admin still to be seeded by the owner
-- [ ] 3 — Campaigns
+- [x] **3 — Campaigns** (2026-12-04)
 - [ ] 4 — Media upload (Cloudinary, optional R2)
 - [ ] 5 — Mobilisations, variants, approval
 - [ ] 6 — Scheduling, publish, unpublish (QStash)
@@ -87,6 +87,28 @@ Verified: typecheck, lint, 154 unit tests, 6 auth + 8 database integration tests
 branch). Integration tests are slow from this machine (~3 min; every query crosses to US East).
 `pnpm test:unit` skips them.
 
+### Module 3 — Campaigns (2026-12-04)
+
+Built:
+
+- `GET/POST /api/v1/admin/campaigns` (list: `status`, `search`, cursor pagination; create),
+  `GET/PATCH /api/v1/admin/campaigns/:id`, `POST .../:id/archive`, `POST .../:id/unarchive`.
+  Read = any admin, create/edit = editor+, archive/unarchive = approver+. Every write audit-logged
+  (`campaign.create`, `campaign.update`, `campaign.archive`, `campaign.unarchive`).
+- `src/server/campaigns/`: `schemas.ts` (Zod bodies + cross-field rules), `slug.ts` (generate,
+  `-2` suffixes, previous-slug list), `cta.ts` (`resolveCta`, `resolveHashtags` for Modules 5/7),
+  `repo.ts`, `service.ts` (incl. `assertCampaignAcceptsMobilisations()` for Module 5).
+- `src/lib/validation.ts`: shared field rules (optional text, https links, ISO date-times,
+  hashtags) reused by variants in Module 5.
+- `src/lib/testing/guard.ts`: fake session for endpoint tests (real role checks).
+
+Tests: slug, CTA/hashtag resolution and validation unit tests;
+`campaigns.integration.test.ts` drives the real route handlers against Neon (create + audit, slug
+suffix and 409, error shape, analyst 403, slug change keeps redirect, merged PATCH rules, no-op
+PATCH not audited, archive permissions/idempotency/unarchive, list filters + pagination, 404).
+
+Verified: typecheck, lint, all unit tests (38 new), 9 campaign integration tests pass (dev branch).
+
 ## Decisions
 
 | #   | Date       | Decision                                                                                                                                                                                                                                                                                         | Why                                                                                                                                                                       |
@@ -123,6 +145,12 @@ branch). Integration tests are slow from this machine (~3 min; every query cross
 | D30 | 2026-12-04 | Audit entries store **changed fields only**, with keys matching password/secret/token/hash/backup codes redacted; `updatedAt` ignored. System actions use `adminId = null`. Sign-ins logged as `auth.sign_in`.                                                                                   | Small, readable log; no secrets in it.                                                                                                                                    |
 | D31 | 2026-12-04 | Better Auth tables use Prisma models `AdminSession`, `AdminAccount`, `Verification`, `AdminTwoFactor` (mapped via `modelName`; the 2FA plugin needs `schema.twoFactor.modelName` because its `twoFactorTable` option is ignored in 1.7). IDs left to Prisma (`generateId: false`) → UUIDv7.      | Consistent naming and IDs.                                                                                                                                                |
 | D32 | 2026-12-04 | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `UPSTASH_REDIS_REST_URL/TOKEN` now required. Added optional `QSTASH_URL` (account is in the EU region). Added `pnpm test:unit` (skips integration tests).                                                                                               | Per D3.                                                                                                                                                                   |
+| D33 | 2026-12-04 | Slugs: generated from the name (accents stripped, `&` → `and`, max 80, `-2`, `-3`… if taken); an explicit slug that is taken → `409 SLUG_TAKEN`. A changed slug is kept in `previousSlugs` and stays reserved, so old links can redirect (Module 7).                                             | Shared links must never break or point at another campaign.                                                                                                               |
+| D34 | 2026-12-04 | CTA resolves as a **pair**: the variant's link (with its label, or none), else the campaign's default link + label, else no CTA. A label without a link is rejected (400 on `defaultCtaUrl`); a link without a label is allowed (client shows default wording). Links must be `https://`.        | Never pairs one level's label with another level's link.                                                                                                                  |
+| D35 | 2026-12-04 | Hashtags are stored **without `#`**, letters/digits/underscore only, max 10, de-duplicated case-insensitively. Variant tags come first, then campaign tags.                                                                                                                                      | Clients add `#` when building captions; no doubled tags.                                                                                                                  |
+| D36 | 2026-12-04 | Archive/unarchive are separate endpoints (approver+), **idempotent** (repeat = 200, no new audit entry). `status` can't be changed through PATCH. Archived campaigns stay editable but can't get new mobilisations (`422 CAMPAIGN_ARCHIVED`); their past mobilisations stay public.              | Archiving hides a campaign from new work without breaking history.                                                                                                        |
+| D37 | 2026-12-04 | PATCH validates cross-field rules on the **merged** record; a PATCH that changes nothing returns 200 without writing or audit-logging. Campaigns cannot be deleted (no endpoint).                                                                                                                | Partial updates can't create invalid records; audit log stays meaningful.                                                                                                 |
+| D38 | 2026-12-04 | Interactive transactions get `maxWait` 10 s / `timeout` 20 s (Prisma defaults 2 s / 5 s), set once on the client in `src/lib/db.ts`.                                                                                                                                                             | Each statement is a network round trip over Neon's serverless driver; cold computes and local dev → US East exceeded the defaults.                                        |
 
 ## Open questions for the owner
 
