@@ -73,6 +73,8 @@ export const envSchema = z.object({
 
   // --- Set automatically by Vercel; used for the health endpoint version ---
   VERCEL_GIT_COMMIT_SHA: opt(str()),
+  /** Set by Vercel. Used for the Cloudinary folder (rooftop/<env>), so test uploads stay apart. */
+  VERCEL_ENV: opt(z.enum(['production', 'preview', 'development'])),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -9,7 +9,7 @@ first in every session. Don't redo finished modules.
 - [x] **1 — Database schema (Prisma + Neon)** (2026-12-03)
 - [x] **2 — Admin sign-in, roles, audit log** (2026-12-04) — first super admin still to be seeded by the owner
 - [x] **3 — Campaigns** (2026-12-04)
-- [ ] 4 — Media upload (Cloudinary, optional R2)
+- [x] **4 — Media upload (Cloudinary, optional R2)** (2026-12-04) — real upload to be checked once Cloudinary keys are set
 - [ ] 5 — Mobilisations, variants, approval
 - [ ] 6 — Scheduling, publish, unpublish (QStash)
 - [ ] 7 — Public API
@@ -109,6 +109,31 @@ PATCH not audited, archive permissions/idempotency/unarchive, list filters + pag
 
 Verified: typecheck, lint, all unit tests (38 new), 9 campaign integration tests pass (dev branch).
 
+### Module 4 — Media upload (2026-12-04)
+
+Built (details and setup steps in `docs/media.md`):
+
+- `POST /api/v1/admin/uploads` (editor+): signed parameters for a direct browser → Cloudinary
+  upload, `public_id` = `rooftop/<env>/<random uuid>`, JPG/PNG/WebP only.
+- `POST /api/v1/admin/uploads/complete` (editor+): checks format, width ≥ 1080 px, ≤ 10 MB;
+  invalid → deleted from Cloudinary + `422 IMAGE_REJECTED` with every reason; valid → Asset with
+  `display`, `display_small`, `share` (≤ 1.5 MB, quality steps down), `og`. Audit `asset.create`.
+- `GET /api/v1/admin/assets/:id` (any admin, incl. `usedBy`), `DELETE` (editor+, `409
+ASSET_IN_USE` while a non-draft mobilisation uses it; audit `asset.delete`).
+- `src/server/media/`: `cloudinary.ts` and `r2.ts` (small clients behind interfaces),
+  `renditions.ts` (sizes, JSON schema, `getDeliveryUrl`), `validate.ts`, `service.ts`
+  (incl. `mirrorAssetToR2()` for Module 6), `repo.ts`, `schemas.ts`.
+- `scripts/upload-image.ts` (`pnpm media:upload <file> jar.txt`): real end-to-end upload.
+- **For Module 7:** public APIs must never reference an asset before its mobilisation is live.
+
+Tests: checks and messages, sizes/URLs/R2 switch, signature (against Cloudinary's SHA-1 rule),
+share quality step-down and rejection, warm-up failures tolerated; `media.integration.test.ts`
+runs the real endpoints against Neon with fake Cloudinary/R2 (upload → complete → 4 sizes +
+audit, idempotent complete, too small / wrong format / too large rejected and removed, 404 and
+400 for unknown or foreign ids, analyst 403, delete rules, R2 mirror once + r2 delivery).
+
+Not yet verified: a real upload to Cloudinary (no keys in `.env.local` yet).
+
 ## Decisions
 
 | #   | Date       | Decision                                                                                                                                                                                                                                                                                         | Why                                                                                                                                                                       |
@@ -151,6 +176,13 @@ Verified: typecheck, lint, all unit tests (38 new), 9 campaign integration tests
 | D36 | 2026-12-04 | Archive/unarchive are separate endpoints (approver+), **idempotent** (repeat = 200, no new audit entry). `status` can't be changed through PATCH. Archived campaigns stay editable but can't get new mobilisations (`422 CAMPAIGN_ARCHIVED`); their past mobilisations stay public.              | Archiving hides a campaign from new work without breaking history.                                                                                                        |
 | D37 | 2026-12-04 | PATCH validates cross-field rules on the **merged** record; a PATCH that changes nothing returns 200 without writing or audit-logging. Campaigns cannot be deleted (no endpoint).                                                                                                                | Partial updates can't create invalid records; audit log stays meaningful.                                                                                                 |
 | D38 | 2026-12-04 | Interactive transactions get `maxWait` 10 s / `timeout` 20 s (Prisma defaults 2 s / 5 s), set once on the client in `src/lib/db.ts`.                                                                                                                                                             | Each statement is a network round trip over Neon's serverless driver; cold computes and local dev → US East exceeded the defaults.                                        |
+| D39 | 2026-12-04 | Added **`cloudinary`** (official SDK) and **`@aws-sdk/client-s3`** (R2, as the prompt says).                                                                                                                                                                                                     | The SDK does request signing and the Upload/Admin API calls; both sit behind small interfaces so tests use fakes.                                                         |
+| D40 | 2026-12-04 | The Cloudinary folder is part of the `public_id` (`rooftop/<env>/<uuid>`), not the `folder` upload parameter. `<env>` = `VERCEL_ENV`, else `production`/`development` from `NODE_ENV`. `complete` only accepts ids from the current environment.                                                 | Cloudinary accounts in “dynamic folder” mode ignore `folder` for the id; this works in both modes and keeps test uploads apart.                                           |
+| D41 | 2026-12-04 | Cloudinary keys stay **optional**: without them the upload endpoints answer `503 MEDIA_NOT_CONFIGURED`; the rest of the API works.                                                                                                                                                               | Exception to D3: the app (and other modules) must run before the Cloudinary account exists.                                                                               |
+| D42 | 2026-12-04 | `display`/`display_small` use `f_auto`, which Cloudinary can't generate as eager transformations; instead each is requested once as AVIF, WebP and JPEG after upload (best effort). `share`/`og` are eager. When mirrored to R2, display sizes are stored as WebP.                               | The prompt asks for f_auto and for sizes to exist before go-live; this is the closest Cloudinary allows. R2 can't pick a format per browser.                              |
+| D43 | 2026-12-04 | A validation failure returns one `422 IMAGE_REJECTED` with all reasons in `details.problems` (`IMAGE_FORMAT_NOT_ALLOWED`, `IMAGE_TOO_SMALL`, `IMAGE_TOO_LARGE`, `SHARE_IMAGE_TOO_LARGE`). `complete` is idempotent per `publicId`.                                                               | The admin sees every problem at once; retries after a timeout are safe.                                                                                                   |
+| D44 | 2026-12-04 | Deleting an asset used only by **drafts** removes it from those drafts; Cloudinary/R2 files are removed after the database change, and failures there are logged, not returned. `Asset.renditions` schema gained optional `transformation` and `mirror { url, key }`.                            | Follows the rule “DELETE only if not attached to a non-draft mobilisation”; the database is the source of truth.                                                          |
+| D45 | 2026-12-04 | Uploaded originals are limited to **10 MB** (prompt said 15 MB). Owner decision.                                                                                                                                                                                                                 | Cloudinary's free plan refuses image uploads over 10 MB.                                                                                                                  |
 
 ## Open questions for the owner
 
