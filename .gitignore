@@ -30,3 +30,6 @@ coverage/
 # misc
 .DS_Store
 .vercel
+
+# Local notes containing credentials: never commit
+other prompts for external platforms connection

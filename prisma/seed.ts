@@ -7,6 +7,7 @@
  *
  * Run: pnpm db:seed
  */
+import { hashPassword } from 'better-auth/crypto';
 import { config as loadEnv } from 'dotenv';
 import { Prisma } from '../src/generated/prisma/client';
 import { createPrismaClient } from '../src/lib/db';
@@ -99,11 +100,55 @@ async function seedSampleContent() {
   return { campaign: campaign.slug, mobilisationCreated: true };
 }
 
+/**
+ * First super admin from SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD. Created only if no admin with
+ * that email exists. Two-factor starts OFF, so the first sign-in must set up the authenticator
+ * app before anything else works. Further admins are invited from the admin (Module 11).
+ */
+async function seedSuperAdmin(): Promise<string> {
+  const env = getEnv();
+  if (!env.SEED_ADMIN_EMAIL || !env.SEED_ADMIN_PASSWORD) {
+    return 'skipped (set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD in .env.local)';
+  }
+  const email = env.SEED_ADMIN_EMAIL.trim().toLowerCase();
+  if (await db.admin.findUnique({ where: { email } })) return `${email} already exists`;
+
+  const passwordHash = await hashPassword(env.SEED_ADMIN_PASSWORD);
+  await db.$transaction(async (tx) => {
+    const admin = await tx.admin.create({
+      data: { email, name: 'Super Admin', emailVerified: true, status: 'active' },
+    });
+    // Better Auth's email/password account: accountId is the user id for "credential".
+    await tx.adminAccount.create({
+      data: {
+        userId: admin.id,
+        accountId: admin.id,
+        providerId: 'credential',
+        password: passwordHash,
+      },
+    });
+    await tx.roleAssignment.create({
+      data: { adminId: admin.id, role: 'super_admin', scopeType: 'global' },
+    });
+    await tx.auditLog.create({
+      data: {
+        adminId: null,
+        action: 'admin.seed',
+        entityType: 'admin',
+        entityId: admin.id,
+        after: { email, roles: ['super_admin'] },
+      },
+    });
+  });
+  return `${email} created (sign in, then set up two-factor)`;
+}
+
 async function main() {
   const platforms = await seedPlatforms();
   const settings = await seedSettings();
   const regions = await seedRegions();
   const sample = await seedSampleContent();
+  const superAdmin = await seedSuperAdmin();
 
   console.log('Seed complete:');
   console.log(`  platforms created: ${platforms} (of ${PLATFORMS.length})`);
@@ -111,7 +156,7 @@ async function main() {
   console.log(`  regions upserted:  ${regions}`);
   console.log(`  campaign:          ${sample.campaign}`);
   console.log(`  sample draft:      ${sample.mobilisationCreated ? 'created' : 'already there'}`);
-  console.log('  (first super admin is added in Module 2)');
+  console.log(`  super admin:       ${superAdmin}`);
 }
 
 main()

@@ -233,18 +233,20 @@ model Platform {
 
 // ───────────────────────────── Admins and access ─────────────────────────────
 
-/// Back-office user. Also Better Auth's user table (Module 2 adds its session, account
-/// and two-factor tables; the password hash and TOTP secret live there, not here).
+/// Back-office user. Also Better Auth's user table (see src/lib/auth/auth.ts: user.modelName =
+/// "admin"). The password hash lives in AdminAccount; the TOTP secret (encrypted) in AdminTwoFactor.
 model Admin {
-  id            String      @id @default(uuid(7))
-  email         String      @unique
-  name          String
-  emailVerified Boolean     @default(false) @map("email_verified")
-  image         String?
-  status        AdminStatus @default(active)
-  lastLoginAt   DateTime?   @map("last_login_at") @db.Timestamptz(3)
-  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id               String      @id @default(uuid(7))
+  email            String      @unique
+  name             String
+  emailVerified    Boolean     @default(false) @map("email_verified")
+  image            String?
+  status           AdminStatus @default(active)
+  /// Set by Better Auth's two-factor plugin once TOTP is verified. Admin endpoints require it.
+  twoFactorEnabled Boolean     @default(false) @map("two_factor_enabled")
+  lastLoginAt      DateTime?   @map("last_login_at") @db.Timestamptz(3)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   roles                 RoleAssignment[]
   mobilisationsCreated  Mobilisation[]    @relation("MobilisationCreatedBy")
@@ -252,8 +254,87 @@ model Admin {
   assets                Asset[]
   approvalComments      ApprovalComment[]
   auditLogs             AuditLog[]
+  sessions              AdminSession[]
+  accounts              AdminAccount[]
+  twoFactors            AdminTwoFactor[]
 
   @@map("admins")
+}
+
+// ───────────────────────────── Better Auth tables (Module 2) ─────────────────────────────
+// Field names are what Better Auth expects; only table/column names are mapped. Better Auth
+// looks these up by model name (session, account, verification, twoFactor): see auth.ts.
+
+/// A signed-in admin session (HTTP-only cookie holds the token). 8 h max, 30 min idle.
+model AdminSession {
+  id           String   @id @default(uuid(7))
+  token        String   @unique
+  userId       String   @map("admin_id")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
+  ipAddress    String?  @map("ip_address")
+  userAgent    String?  @map("user_agent")
+  /// Ours, not Better Auth's: last authenticated request, for the 30-minute idle timeout.
+  lastActiveAt DateTime @default(now()) @map("last_active_at") @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user Admin @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("admin_sessions")
+}
+
+/// Sign-in method. For email + password: providerId "credential", password = scrypt hash.
+model AdminAccount {
+  id                    String    @id @default(uuid(7))
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  userId                String    @map("admin_id")
+  password              String?
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at") @db.Timestamptz(3)
+  scope                 String?
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user Admin @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("admin_accounts")
+}
+
+/// Short-lived tokens (two-factor sign-in challenges; password reset / invites in Module 11).
+model Verification {
+  id         String   @id @default(uuid(7))
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+/// TOTP secret (encrypted with BETTER_AUTH_SECRET) and hashed backup codes, plus Better Auth's
+/// own lockout counter for wrong codes.
+model AdminTwoFactor {
+  id                      String    @id @default(uuid(7))
+  userId                  String    @map("admin_id")
+  secret                  String
+  backupCodes             String    @map("backup_codes")
+  verified                Boolean   @default(true)
+  failedVerificationCount Int       @default(0) @map("failed_verification_count")
+  lockedUntil             DateTime? @map("locked_until") @db.Timestamptz(3)
+
+  user Admin @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([secret])
+  @@map("admin_two_factors")
 }
 
 /// Role + scope. Phase 1 uses scopeType "global" with scopeId null.

@@ -34,17 +34,19 @@ export const envSchema = z.object({
   /** Direct connection string, used only by Prisma Migrate (read in prisma.config.ts). */
   DIRECT_URL: opt(url()),
 
-  // --- Admin auth: Better Auth (Module 2) ---
-  BETTER_AUTH_SECRET: opt(z.string().min(32)),
-  BETTER_AUTH_URL: opt(url()),
+  // --- Admin auth: Better Auth (required from Module 2) ---
+  BETTER_AUTH_SECRET: req(z.string().min(32)),
+  BETTER_AUTH_URL: req(url()),
   SEED_ADMIN_EMAIL: opt(z.email()),
   SEED_ADMIN_PASSWORD: opt(z.string().min(12)),
 
-  // --- Upstash Redis (Modules 2, 9) ---
-  UPSTASH_REDIS_REST_URL: opt(url()),
-  UPSTASH_REDIS_REST_TOKEN: opt(str()),
+  // --- Upstash Redis (required from Module 2: sign-in lockout; Module 9: events) ---
+  UPSTASH_REDIS_REST_URL: req(url()),
+  UPSTASH_REDIS_REST_TOKEN: req(str()),
 
   // --- Upstash QStash (Module 6) ---
+  /** Regional QStash endpoint, e.g. https://qstash-eu-central-1.upstash.io (default: US). */
+  QSTASH_URL: opt(url()),
   QSTASH_TOKEN: opt(str()),
   QSTASH_CURRENT_SIGNING_KEY: opt(str()),
   QSTASH_NEXT_SIGNING_KEY: opt(str()),

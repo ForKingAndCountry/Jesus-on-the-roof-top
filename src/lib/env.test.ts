@@ -4,6 +4,10 @@ import { EnvValidationError, parseEnv } from './env';
 const minimal = {
   APP_BASE_URL: 'http://localhost:3000',
   DATABASE_URL: 'postgresql://user:pass@ep-example-pooler.neon.tech/neondb?sslmode=require',
+  BETTER_AUTH_SECRET: 'x'.repeat(32),
+  BETTER_AUTH_URL: 'http://localhost:3000',
+  UPSTASH_REDIS_REST_URL: 'https://example.upstash.io',
+  UPSTASH_REDIS_REST_TOKEN: 'token',
 };
 
 describe('parseEnv', () => {
@@ -26,6 +30,12 @@ describe('parseEnv', () => {
     }
   });
 
+  it('rejects a Better Auth secret shorter than 32 characters', () => {
+    expect(() => parseEnv({ ...minimal, BETTER_AUTH_SECRET: 'short' })).toThrowError(
+      /BETTER_AUTH_SECRET:/,
+    );
+  });
+
   it('treats an empty string as missing', () => {
     expect(() => parseEnv({ ...minimal, APP_BASE_URL: '  ' })).toThrowError(
       /APP_BASE_URL is required/,
@@ -42,8 +52,8 @@ describe('parseEnv', () => {
       parseEnv({ MEDIA_DELIVERY: 's3' });
       expect.unreachable();
     } catch (error) {
-      // APP_BASE_URL missing, DATABASE_URL missing, MEDIA_DELIVERY invalid
-      expect((error as EnvValidationError).problems).toHaveLength(3);
+      // 6 required variables missing + MEDIA_DELIVERY invalid
+      expect((error as EnvValidationError).problems).toHaveLength(7);
     }
   });
 
