@@ -12,7 +12,7 @@ first in every session. Don't redo finished modules.
 - [x] **4 — Media upload (Cloudinary, optional R2)** (2026-12-04) — real upload to be checked once Cloudinary keys are set
 - [x] **5 — Mobilisations, variants, approval** (2026-12-04)
 - [x] **6 — Scheduling, publish, unpublish (QStash)** (2026-12-04) — reconcile schedule to be created after the first deploy
-- [ ] 7 — Public API
+- [x] **7 — Public API** (2026-12-04) — share-page paths `/m/<slug>`, `/c/<slug>` assumed (D61)
 - [ ] 8 — Platforms and settings
 - [ ] 9 — Event tracking and rate limiting
 - [ ] 10 — Statistics and export
@@ -186,6 +186,34 @@ Verified: typecheck, lint, all unit tests, 9 scheduling + 13 mobilisation integr
 (dev branch). One earlier run failed mid-way on a dropped Neon WebSocket connection from this
 machine; the re-run passed unchanged.
 
+### Module 7 — Public API (2026-12-04)
+
+Built (details, caching rules and measurements in `docs/public-api.md`):
+
+- `GET /api/v1/current`, `GET /api/v1/mobilisations/{slug}`, `GET /api/v1/campaigns/{slug}`
+  (no sign-in). Locale from `?locale=` or `Accept-Language`, region from `?region=` or
+  `x-vercel-ip-country`.
+- `src/server/public/pick.ts`: which mobilisation `/current` shows (live › upcoming › past ›
+  none; best variant match, latest go-live, priority), the open-end rule per target, and the next
+  time the answer changes. Uses `visibleState()` from Module 6 and the Module 5 serializer.
+- `src/server/public/repo.ts` (whitelist `select`, no ids loaded) + `cached.ts` (Next data cache,
+  30 s, tagged) + `http-cache.ts` (`Cache-Control` capped at 30 + 30 s and at the next go-live/end).
+- `src/server/public/meta.ts`: `getShareMeta(slug)` for Open Graph / Twitter tags.
+- Cache purges added to Module 5 edits (`onPublicChange` hook, approval via `onScheduled`) and
+  Module 3 campaign updates (`src/server/public/purge.ts`).
+- `PUBLIC_SITE_URL` (optional env), `scripts/measure-public.ts` (`pnpm public:timing`).
+
+Tests: variant scoring and selection order, upcoming has no media/caption/CTA, past fallback,
+none, open-ended replacement, hidden statuses, cache headers (60 s ceiling, next transition),
+Accept-Language parsing, 404s for draft/review/scheduled/unpublished/unknown, old-slug
+redirects, campaign pagination, share meta; a "poisoned rows" test proving ids, admin ids,
+comments, job ids and asset keys never reach the JSON. `public.integration.test.ts` against Neon
+through the real route handlers (data cache passed through).
+
+Verified: typecheck, lint, 530 unit tests, `pnpm build`; integration on the dev branch: 11 public +
+9 campaign + 13 mobilisation + 9 scheduling, all pass. Timing (local production build, from
+the data cache): p95 40–46 ms on all three endpoints.
+
 ## Decisions
 
 | #   | Date       | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                 | Why                                                                                                                                                                       |
@@ -246,12 +274,19 @@ machine; the re-run passed unchanged.
 | D54 | 2026-12-04 | Scheduling hooks never throw after a commit: a failed QStash call is logged; reconcile re-creates missing go-live jobs every 5 minutes. Without `QSTASH_TOKEN` no jobs are created (dev); `isLive()` keeps the public view right.                                                                                                                                                                                                        | An approval must never fail because QStash is briefly down.                                                                                                               |
 | D55 | 2026-12-04 | Unpublish is allowed from `scheduled` and `live` (prompt: live) and is final; publish now only from `scheduled` (approved), re-checks the overlap rule, and 422 `ENDS_IN_PAST` if the end has passed.                                                                                                                                                                                                                                    | Pulling a scheduled post before it goes live is a real need.                                                                                                              |
 | D56 | 2026-12-04 | Cache purge uses `revalidateTag(tag, { expire: 0 })` (Next 16: never serve stale after a purge). Open-ended mobilisations replaced by a newer one keep status `live`; Module 7's selection shows the newer one.                                                                                                                                                                                                                          | Unpublish must disappear at once; ending an open-ended one would need per-locale tracking.                                                                                |
+| D57 | 2026-12-04 | Public `Cache-Control`: `public, max-age=0, s-maxage=30, stale-while-revalidate=30`, both shrunk to the seconds left before the next go-live/end of a relevant row; `private, no-store` in the last second. Not the prompt's `stale-while-revalidate=300` / 300 s on slug endpoints.                                                                                                                                                     | Keeps unpublish within 60 s even if a purge is lost (closes the open question); an upcoming/404 answer is never served after the real go-live.                            |
+| D58 | 2026-12-04 | When locale or region come from `Accept-Language` / `x-vercel-ip-country` (not the query), the response is `private, no-store`; resolved values echoed in `X-Resolved-Locale/Region`. The share page should always pass `?locale=&region=`.                                                                                                                                                                                              | A CDN keys on the URL only; varying on `Accept-Language` would fragment the cache. No redirects (extra round trip).                                                       |
+| D59 | 2026-12-04 | Data cache = `unstable_cache` (30 s, tags `current` / `mobilisation:<slug>` / `campaign:<slug>`; settings 300 s, tag `site`) holding rows, not decisions; live-ness computed per request. Not `'use cache'` (needs `cacheComponents`, which removes the `dynamic` route option used everywhere).                                                                                                                                         | Go-live exact to the second even from cache. Module 8 must revalidate `site` and the public tags when settings that change content (footer, share window) are edited.     |
+| D60 | 2026-12-04 | Campaign page: 404 until one of its mobilisations is upcoming, live or past; archived campaigns keep their page; items live first, then past, newest first; cursor = slug of the last item (no ids are public); `next` = soonest upcoming (title/slug/time).                                                                                                                                                                             | A campaign prepared in advance stays private; ids never leave the API.                                                                                                    |
+| D61 | 2026-12-04 | Share meta assumes page paths `/m/<slug>` and `/c/<slug>` on `PUBLIC_SITE_URL` (new optional env, default `APP_BASE_URL`). Upcoming: title only, no image/description, `noindex`. Description = caption without hashtags, ≤ 200 chars, no caption footer.                                                                                                                                                                                | Frontend doesn't exist yet; one place to change. Early link previews reveal nothing.                                                                                      |
+| D62 | 2026-12-04 | Open-end rule applied per (locale, region) target: an open-ended live mobilisation stops being live for a target once a later one for that target has started, and does not come back when the later one ends. All targets replaced ⇒ `past`, also on its own slug page. Refines D56.                                                                                                                                                    | Exactly D46; a fr-CI-specific post isn't hidden by a newer global English one.                                                                                            |
+| D63 | 2026-12-04 | `/current`: live (best match › latest goLiveAt › priority), else upcoming (soonest), else past (most recent › best match), else none. `next` = soonest upcoming other than the one shown. Upcoming beats past.                                                                                                                                                                                                                           | Before a moment the page shows the countdown, not the previous post.                                                                                                      |
+| D64 | 2026-12-04 | Purges on: approval (`onScheduled`), any edit of a scheduled or live mobilisation (row before and after, so old slug/campaign too: new `onPublicChange` hook), campaign update (campaign, `current`, its public mobilisations). Not on archive/unarchive (public output unchanged). Purges never throw.                                                                                                                                  | Edits show up at once in the data cache; CDN copies expire within 60 s (D57).                                                                                             |
 
 ## Open questions for the owner
 
-- **Module 7 cache times vs the 60-second unpublish rule:** the prompt's `stale-while-revalidate=300`
-  on `/current` and 300 s on slug endpoints only meet 60 s while the cache purge works.
-  Recommended: `s-maxage=30, stale-while-revalidate=30` (see `docs/scheduling.md`).
+- **Share page URLs:** the API assumes `/m/<slug>` for a mobilisation and `/c/<slug>` for a
+  campaign, on the domain in `PUBLIC_SITE_URL`. Confirm the paths and the public domain.
 
 - Cloudflare in front of Vercel, or Vercel's CDN only? (Default: Vercel only; `/current` cache of
   30 s keeps unpublish within 60 s without an active purge.)

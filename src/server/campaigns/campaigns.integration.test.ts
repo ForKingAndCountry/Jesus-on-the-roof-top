@@ -19,6 +19,9 @@ vi.mock('@/lib/auth/guard', async (importOriginal) => {
   };
 });
 
+// Cache purges need a Next request context; here they only need not to fail.
+vi.mock('next/cache', () => ({ revalidateTag: () => undefined }));
+
 const enabled = Boolean(process.env.DATABASE_URL?.trim());
 const suffix = randomUUID().slice(0, 8);
 const BASE = 'http://localhost:3000/api/v1/admin/campaigns';

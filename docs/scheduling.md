@@ -59,11 +59,9 @@ unpublished`, `unpublishedAt` set, reason in the audit log, jobs cancelled, cach
    from it (`unpublished` is always hidden).
 2. **Caches:** `revalidateTag(tag, { expire: 0 })` for `current`, `mobilisation:<slug>` (and old
    slugs), `campaign:<slug>`. `expire: 0` means no stale copy is served afterwards.
-3. **If the purge fails** (it never throws, only logs), the cache lifetime is the limit.
-   **For Module 7:** to keep 60 s without relying on the purge, public responses need
-   `s-maxage + stale-while-revalidate ≤ 60`. The Module 7 prompt suggests
-   `s-maxage=30, stale-while-revalidate=300` on `/current` and 300 s on slug endpoints, which
-   only meets 60 s while purging works. Recommended: `s-maxage=30, stale-while-revalidate=30`.
+3. **If the purge fails** (it never throws, only logs), the cache lifetime is the limit:
+   public responses use `s-maxage=30, stale-while-revalidate=30` (Module 7, D57), so at most
+   60 s. See `docs/public-api.md` → Caching.
 
 ## Setup
 

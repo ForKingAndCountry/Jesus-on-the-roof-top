@@ -1,3 +1,4 @@
+import { revalidateMobilisation, type TaggedMobilisation } from './cache';
 import { cancelJobs, scheduleJobs } from './service';
 
 /**
@@ -15,12 +16,22 @@ export type ScheduledMobilisation = {
 };
 
 /** Entered (or stayed in, with new times) the scheduled state: replace its jobs. */
-export async function onScheduled(m: ScheduledMobilisation): Promise<void> {
+export async function onScheduled(m: ScheduledMobilisation & TaggedMobilisation): Promise<void> {
   try {
     await scheduleJobs(m.id);
   } catch (error) {
     console.error('[scheduling] creating jobs failed; reconcile will retry', m.id, error);
   }
+  // It now appears publicly as "upcoming" (title, slug, time): refresh /current etc.
+  revalidateMobilisation(m);
+}
+
+/**
+ * Content that may be public changed (an edit while scheduled or live). Called with the row
+ * before AND after the edit, so old slugs and an old campaign are refreshed too. Never throws.
+ */
+export function onPublicChange(m: TaggedMobilisation): void {
+  revalidateMobilisation(m);
 }
 
 /** Left the scheduled state (edited back to review): cancel its jobs. */

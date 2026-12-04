@@ -24,7 +24,8 @@
     "postinstall": "prisma generate",
     "db:studio": "prisma studio",
     "media:upload": "tsx scripts/upload-image.ts",
-    "qstash:setup": "tsx scripts/setup-qstash.ts"
+    "qstash:setup": "tsx scripts/setup-qstash.ts",
+    "public:timing": "tsx scripts/measure-public.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1184.0",

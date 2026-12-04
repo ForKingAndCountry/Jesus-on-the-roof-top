@@ -31,6 +31,7 @@ vi.mock('@/server/settings/service', async (importOriginal) => {
 vi.mock('@/server/scheduling/hooks', () => ({
   onScheduled: async (m: { id: string }) => void hooks.scheduled.push(m.id),
   onUnscheduled: async (m: { id: string }) => void hooks.unscheduled.push(m.id),
+  onPublicChange: () => undefined,
 }));
 
 const enabled = Boolean(process.env.DATABASE_URL?.trim());

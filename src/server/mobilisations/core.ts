@@ -26,6 +26,7 @@ export type MobilisationDeps = {
   delivery: () => 'cloudinary' | 'r2';
   onScheduled: typeof hooks.onScheduled;
   onUnscheduled: typeof hooks.onUnscheduled;
+  onPublicChange: typeof hooks.onPublicChange;
 };
 
 export const defaultDeps: MobilisationDeps = {
@@ -34,6 +35,7 @@ export const defaultDeps: MobilisationDeps = {
   delivery: () => getEnv().MEDIA_DELIVERY,
   onScheduled: (m) => hooks.onScheduled(m),
   onUnscheduled: (m) => hooks.onUnscheduled(m),
+  onPublicChange: (m) => hooks.onPublicChange(m),
 };
 
 // ───────────────────────────── DTOs ─────────────────────────────
@@ -327,5 +329,10 @@ export async function editMobilisation(
 
   if (changed && plan.unschedules) await deps.onUnscheduled(await loadOr404(id));
   if (changed && plan.schedules) await deps.onScheduled(await loadOr404(id));
+  // Scheduled rows are public as "upcoming", live ones in full: drop cached public copies.
+  if (changed && (current.status === 'scheduled' || current.status === 'live')) {
+    deps.onPublicChange(current);
+    deps.onPublicChange(await loadOr404(id));
+  }
   return detailDto(id, actor, deps);
 }

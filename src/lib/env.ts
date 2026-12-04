@@ -27,6 +27,8 @@ export const envSchema = z.object({
 
   // --- App (required now) ---
   APP_BASE_URL: req(url()),
+  /** The public share site (canonical links, og:url). Defaults to APP_BASE_URL (Module 7). */
+  PUBLIC_SITE_URL: opt(url()),
 
   // --- Database: Neon (required from Module 1) ---
   /** Pooled connection string, used by the app at runtime. */

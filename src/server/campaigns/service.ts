@@ -4,6 +4,7 @@ import { businessRule, conflict, notFound, validation } from '@/lib/errors';
 import { toPage, type Page } from '@/lib/pagination';
 import { auditDiff } from '@/server/audit/diff';
 import { recordAudit } from '@/server/audit/service';
+import { revalidateCampaign } from '@/server/public/purge';
 import { campaignRepo, type CampaignRow } from './repo';
 import {
   crossFieldIssues,
@@ -183,6 +184,7 @@ export async function updateCampaign(id: string, input: UpdateCampaignInput, act
       );
       return c;
     });
+    await revalidateCampaign(updated, current);
     return toCampaignDto(updated);
   } catch (error) {
     rethrowUniqueSlug(error, input.slug ?? current.slug);
