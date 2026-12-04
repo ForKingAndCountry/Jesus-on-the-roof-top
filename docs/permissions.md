@@ -13,7 +13,7 @@ the roles to its left can. One person may hold several roles.
 | `admin.read`            | Read admin screens: campaigns, mobilisations, previews, comments |    ✓    |   ✓    |    ✓     |      ✓      |
 | `stats.read`            | Dashboards and CSV export                                        |    ✓    |   ✓    |    ✓     |      ✓      |
 | `campaign.write`        | Create and edit campaigns                                        |         |   ✓    |    ✓     |      ✓      |
-| `mobilisation.write`    | Create and edit mobilisations (draft / returned)                 |         |   ✓    |    ✓     |      ✓      |
+| `mobilisation.write`    | Create, edit (draft, in review, scheduled) and duplicate         |         |   ✓    |    ✓     |      ✓      |
 | `mobilisation.submit`   | Submit for review                                                |         |   ✓    |    ✓     |      ✓      |
 | `upload.write`          | Upload images                                                    |         |   ✓    |    ✓     |      ✓      |
 | `campaign.archive`      | Archive / unarchive campaigns                                    |         |        |    ✓     |      ✓      |

@@ -3,6 +3,7 @@
  * without a database.
  */
 import type { ShareMethods } from '../src/server/platforms/share-methods';
+import { SETTING_DEFAULTS } from '../src/server/settings/service';
 
 export type SeedPlatform = {
   key: string;
@@ -71,14 +72,8 @@ export const PLATFORMS: SeedPlatform[] = [
   },
 ];
 
-/** Default platform settings (Setting table, key → JSON value). */
-export const DEFAULT_SETTINGS: Record<string, unknown> = {
-  approvalRequired: true,
-  shareWindowMinutes: 60,
-  captionFooter: '',
-  siteNotice: null,
-  defaultLocale: 'en',
-};
+/** Default platform settings (Setting table, key → JSON value). Defined with the reader. */
+export const DEFAULT_SETTINGS: Record<string, unknown> = SETTING_DEFAULTS;
 
 /** A few nations for stats now and regional scopes later. */
 export const REGIONS = [
