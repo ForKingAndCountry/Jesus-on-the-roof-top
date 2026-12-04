@@ -24,3 +24,9 @@ export function publicCacheControl(now: Date, nextChange: Date | null = null): s
     ? `public, max-age=0, s-maxage=${maxAge}, stale-while-revalidate=${stale}`
     : `public, max-age=0, s-maxage=${maxAge}`;
 }
+
+/**
+ * Share buttons (GET /platforms): not time-critical, so cached longer, but a button switched
+ * off is gone from every cache within 300 s even if the purge is lost (240 + 60).
+ */
+export const PLATFORMS_CACHE_CONTROL = 'public, max-age=0, s-maxage=240, stale-while-revalidate=60';

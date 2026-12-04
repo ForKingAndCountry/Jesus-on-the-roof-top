@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseShareMethods } from '../src/server/platforms/share-methods';
+import { parseShareMethods } from '../src/server/platforms/methods';
 import { DEFAULT_SETTINGS, PLATFORMS, REGIONS, SAMPLE_CAMPAIGN } from './seed-data';
 
 describe('seed data', () => {
@@ -24,8 +24,10 @@ describe('seed data', () => {
 
   it('uses the spec web-intent URLs for WhatsApp and Facebook', () => {
     const template = (key: string) =>
-      PLATFORMS.find((p) => p.key === key)!.methods.find((m) => m.id === 'web-intent')?.config
-        .urlTemplate;
+      (
+        PLATFORMS.find((p) => p.key === key)!.methods.find((m) => m.id === 'web-intent')?.config as
+          { urlTemplate: string } | undefined
+      )?.urlTemplate;
     expect(template('whatsapp')).toBe('https://wa.me/?text={caption}%20{url}');
     expect(template('facebook')).toBe('https://www.facebook.com/sharer/sharer.php?u={url}');
   });

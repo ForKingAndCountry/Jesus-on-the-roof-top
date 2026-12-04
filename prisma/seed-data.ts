@@ -2,7 +2,7 @@
  * Reference data the seed writes. Kept separate from seed.ts so it can be unit-tested
  * without a database.
  */
-import type { ShareMethods } from '../src/server/platforms/share-methods';
+import type { ShareMethods } from '../src/server/platforms/methods';
 import { SETTING_DEFAULTS } from '../src/server/settings/service';
 
 export type SeedPlatform = {

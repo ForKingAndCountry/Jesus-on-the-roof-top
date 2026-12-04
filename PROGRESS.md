@@ -13,7 +13,7 @@ first in every session. Don't redo finished modules.
 - [x] **5 — Mobilisations, variants, approval** (2026-12-04)
 - [x] **6 — Scheduling, publish, unpublish (QStash)** (2026-12-04) — reconcile schedule to be created after the first deploy
 - [x] **7 — Public API** (2026-12-04) — share-page paths `/m/<slug>`, `/c/<slug>` assumed (D61)
-- [ ] 8 — Platforms and settings
+- [x] **8 — Platforms and settings** (2026-12-04)
 - [ ] 9 — Event tracking and rate limiting
 - [ ] 10 — Statistics and export
 - [ ] 11 — Admin users and invitations
@@ -42,7 +42,7 @@ Built: `prisma/schema.prisma` with all 14 spec entities + 9 enums (adds `VisitSt
 `AdminStatus`), initial migration `prisma/migrations/20261203000000_init` (generated offline with
 `prisma migrate diff`), `prisma.config.ts`, `src/lib/db.ts` (lazy Neon-adapter Prisma client
 cached on `globalThis`), idempotent `prisma/seed.ts` + `prisma/seed-data.ts`, typed JSON shapes
-(`src/server/media/renditions.ts`, `src/server/platforms/share-methods.ts`), one-default-variant
+(`src/server/media/renditions.ts`, `src/server/platforms/share-methods.ts` (now `methods.ts`, Module 8)), one-default-variant
 service rules (`src/server/mobilisations/variant-rules.ts`), `docs/data-model.md` (Mermaid ERD).
 
 Tests: unit tests for variant rules, renditions and seed data; `src/server/db.integration.test.ts`
@@ -214,6 +214,30 @@ Verified: typecheck, lint, 530 unit tests, `pnpm build`; integration on the dev 
 9 campaign + 13 mobilisation + 9 scheduling, all pass. Timing (local production build, from
 the data cache): p95 40–46 ms on all three endpoints.
 
+### Module 8 — Platforms and settings (2026-12-04)
+
+Built (details in `docs/platforms-settings.md`):
+
+- `src/server/platforms/methods.ts`: the share method registry (`native-file`, `web-intent`,
+  `download-open`) with strict per-method config schemas; replaces Module 1's loose
+  `share-methods.ts`.
+- `GET/POST /api/v1/admin/platforms`, `PATCH /api/v1/admin/platforms/{key}` (super admin,
+  audit-logged, positions kept 1..n), public `GET /api/v1/platforms` (enabled, in order).
+- `src/server/settings/schemas.ts`: typed schema for every setting; `GET/PATCH
+/api/v1/admin/settings` (super admin, one audit entry per change with only the changed keys);
+  public `GET /api/v1/site` (`siteNotice`, `defaultLocale` only).
+- Cache: tags `platforms` and `site` purged on every change (`revalidateTag`, `expire: 0`).
+
+Tests: registry (every rule, field paths, seeded platforms valid, stale stored methods skipped),
+settings schema and purge rules; `platforms.integration.test.ts` against Neon through the real
+routes: roles (403 for non-super-admins), create (off by default, placement, 409 duplicate,
+audit), field-level 400s for bad method config, disabling TikTok removes it from `/platforms`,
+reorder shifts others, no-op resend writes nothing, settings validation/save/audit/purge, `/site`
+whitelist, notice cleared to null. Real platforms and settings are snapshotted and restored.
+
+Verified: typecheck, lint, 556 unit tests, `pnpm build`, 7 integration tests on the dev branch
+(the dev branch's platforms and settings were checked afterwards: unchanged).
+
 ## Decisions
 
 | #   | Date       | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                 | Why                                                                                                                                                                       |
@@ -282,6 +306,12 @@ the data cache): p95 40–46 ms on all three endpoints.
 | D62 | 2026-12-04 | Open-end rule applied per (locale, region) target: an open-ended live mobilisation stops being live for a target once a later one for that target has started, and does not come back when the later one ends. All targets replaced ⇒ `past`, also on its own slug page. Refines D56.                                                                                                                                                    | Exactly D46; a fr-CI-specific post isn't hidden by a newer global English one.                                                                                            |
 | D63 | 2026-12-04 | `/current`: live (best match › latest goLiveAt › priority), else upcoming (soonest), else past (most recent › best match), else none. `next` = soonest upcoming other than the one shown. Upcoming beats past.                                                                                                                                                                                                                           | Before a moment the page shows the countdown, not the previous post.                                                                                                      |
 | D64 | 2026-12-04 | Purges on: approval (`onScheduled`), any edit of a scheduled or live mobilisation (row before and after, so old slug/campaign too: new `onPublicChange` hook), campaign update (campaign, `current`, its public mobilisations). Not on archive/unarchive (public output unchanged). Purges never throw.                                                                                                                                  | Edits show up at once in the data cache; CDN copies expire within 60 s (D57).                                                                                             |
+| D65 | 2026-12-04 | Share methods: a Zod discriminated union on `id` with strict config per method. `urlTemplate`: https only, placeholders `{caption}`/`{url}` only, at least one. `appUrl`: app scheme or https; `javascript:`, `data:`, `file:`, `http:` etc. refused. `hintKey`: dotted translation key. 1–10 methods. The public endpoint reads stored lists leniently (invalid entries skipped; a platform with none hidden).                          | Field-level errors for admins; a registry change can never break the live buttons.                                                                                        |
+| D66 | 2026-12-04 | New platforms start **switched off** unless `enabled: true` is sent. Keys are permanent (no rename, no DELETE: switch off instead).                                                                                                                                                                                                                                                                                                      | Nothing reaches the share page by accident; Module 9/10 statistics are recorded per platform key.                                                                         |
+| D67 | 2026-12-04 | Positions are always 1..n: setting a position moves that platform there and shifts the others (past the end = last).                                                                                                                                                                                                                                                                                                                     | Unambiguous order without the admin renumbering every row.                                                                                                                |
+| D68 | 2026-12-04 | `GET /admin/platforms` and `/admin/settings` are super admin only (prompt), not all admins.                                                                                                                                                                                                                                                                                                                                              | Matches the prompt and docs/permissions.md; can be widened to `admin.read` later if analysts need it.                                                                     |
+| D69 | 2026-12-04 | `/platforms`: data cache 300 s (tag `platforms`), CDN `s-maxage=240, stale-while-revalidate=60`. `/site`: data cache 60 s (tag `site`), CDN 30 + 30 s. Settings changes purge only `site`, because every public response reads settings through that one cached entry; an `approvalRequired`-only change purges nothing.                                                                                                                 | Prompt's 300 s for platforms holds even if a purge is lost; a site notice can be urgent, so it follows the 60 s rule.                                                     |
+| D70 | 2026-12-04 | Settings rules: `siteNotice` `{ text 1–280, level: info                                                                                                                                                                                                                                                                                                                                                                                  | warning                                                                                                                                                                   | urgent }`or null;`captionFooter`≤ 300;`shareWindowMinutes`1–10080;`defaultLocale` in the locale format (`pt-BR`). A stored value that fails validation falls back to its default with a log warning. Audit: action `settings.update`, entity `settings`, only changed keys. | Typed and safe; footer kept short because it adds to the 2,200-character caption. |
 
 ## Open questions for the owner
 

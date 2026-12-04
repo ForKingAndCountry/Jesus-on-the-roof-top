@@ -213,7 +213,7 @@ model Asset {
   @@map("assets")
 }
 
-/// A share target, configured from the admin. methods JSON: see src/server/platforms/share-methods.ts.
+/// A share target, configured from the admin. methods JSON: see src/server/platforms/methods.ts.
 model Platform {
   id        String   @id @default(uuid(7))
   key       String   @unique

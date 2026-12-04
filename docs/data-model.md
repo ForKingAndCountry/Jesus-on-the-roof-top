@@ -172,7 +172,7 @@ with explicit filters (`isDefault`, `regionCode`, `scopeId`).
   creation order and suits cursor pagination. Raw SQL inserts must supply their own id.
 - **Times** are `timestamptz(3)`, stored in UTC.
 - **JSON columns** have TypeScript/Zod shapes: `Asset.renditions` in
-  `src/server/media/renditions.ts`, `Platform.methods` in `src/server/platforms/share-methods.ts`.
+  `src/server/media/renditions.ts`, `Platform.methods` in `src/server/platforms/methods.ts`.
 - **Admin** is also Better Auth's user table. Module 2 adds Better Auth's `session`, `account`,
   `verification` and two-factor tables; the password hash and TOTP secret live there.
 - **Event tables** (`share_events`, `visit_events`) are append-only, have no foreign keys (fast

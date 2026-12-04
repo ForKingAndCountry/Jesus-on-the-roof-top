@@ -1,5 +1,6 @@
 import { unstable_cache } from 'next/cache';
 import { CURRENT_TAG, campaignTag, mobilisationTag } from '@/server/scheduling/cache';
+import { loadPublicPlatforms, PLATFORMS_TAG } from '@/server/platforms/service';
 import { getSettings } from '@/server/settings/service';
 import { loadBySlug, loadCampaign, loadTimeline } from './repo';
 
@@ -17,12 +18,15 @@ import { loadBySlug, loadCampaign, loadTimeline } from './repo';
  */
 export const DATA_TTL = 30;
 
-/** Settings change rarely; Module 8 revalidates "site" when they do. */
+/**
+ * All settings (public and the ones the serializer needs: caption footer, share window).
+ * PATCH /admin/settings revalidates "site" (Module 8).
+ */
 export const SITE_TAG = 'site';
 export const cachedSettings = () =>
   unstable_cache(() => getSettings(), ['public', 'settings'], {
     tags: [SITE_TAG],
-    revalidate: 300,
+    revalidate: 60, // a site notice can be urgent; the purge normally makes this moot
   })();
 
 export const cachedTimeline = () =>
@@ -41,4 +45,11 @@ export const cachedCampaign = (slug: string) =>
   unstable_cache(() => loadCampaign(slug), ['public', 'campaign', slug], {
     tags: [campaignTag(slug)],
     revalidate: DATA_TTL,
+  })();
+
+/** Share buttons. Purged on every admin change (Module 8); 300 s is only the fallback. */
+export const cachedPlatforms = () =>
+  unstable_cache(loadPublicPlatforms, ['public', 'platforms'], {
+    tags: [PLATFORMS_TAG],
+    revalidate: 300,
   })();
