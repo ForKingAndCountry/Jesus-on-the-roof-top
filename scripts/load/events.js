@@ -17,6 +17,8 @@ import { check } from 'k6';
 const BASE_URL = __ENV.BASE_URL;
 const SLUG = __ENV.SLUG;
 const TOKEN = __ENV.LOAD_TEST_TOKEN || '';
+const RATE = Number(__ENV.RATE || 200);
+const DURATION = __ENV.DURATION || '2m';
 if (!BASE_URL || !SLUG) throw new Error('Set BASE_URL and SLUG (see the header of this file).');
 if (/rooftop|jesusontherooftop/i.test(BASE_URL) && !/preview|staging|vercel\.app/i.test(BASE_URL)) {
   throw new Error('This looks like production. Point BASE_URL at a staging/preview deployment.');
@@ -26,11 +28,11 @@ export const options = {
   scenarios: {
     events: {
       executor: 'constant-arrival-rate',
-      rate: 200,
+      rate: RATE,
       timeUnit: '1s',
-      duration: '2m',
-      preAllocatedVUs: 100,
-      maxVUs: 400,
+      duration: DURATION,
+      preAllocatedVUs: Math.max(100, RATE / 2),
+      maxVUs: Math.max(400, RATE * 2),
     },
   },
   thresholds: {

@@ -20,6 +20,7 @@ import {
   tokenLink,
   type TokenPurpose,
 } from './tokens';
+import { log } from '@/lib/log';
 
 /**
  * Admin user management (Module 11): invitations, roles, deactivation, password reset.
@@ -49,7 +50,7 @@ export const defaultUsersDeps: UsersDeps = {
     try {
       await createLockout(getRedis()).unlock(email);
     } catch (error) {
-      console.error('[users] could not clear the sign-in lockout', error);
+      log.error('[users] could not clear the sign-in lockout', error);
     }
   },
 };
@@ -252,7 +253,7 @@ export async function inviteUser(
   const emailSent = await sendInvite(body, roles, actor, result, deps).then(
     () => true,
     (error: unknown) => {
-      console.error('[users] invitation email failed; use resend', error);
+      log.error('[users] invitation email failed; use resend', error);
       return false;
     },
   );
@@ -314,7 +315,7 @@ export async function resendInvite(actor: Actor, id: string, deps: UsersDeps = d
   try {
     await sendInvite(admin, admin.roles, actor, { token, expiresAt }, deps);
   } catch (error) {
-    console.error('[users] invitation email failed', error);
+    log.error('[users] invitation email failed', error);
     if (error instanceof AppError) throw error;
     throw new AppError('EMAIL_FAILED', 'The invitation email could not be sent. Try again.', 502);
   }

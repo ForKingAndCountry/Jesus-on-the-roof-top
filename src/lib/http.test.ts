@@ -155,3 +155,71 @@ describe('readJson / readQuery', () => {
     );
   });
 });
+
+describe('request ids and body limits', () => {
+  it('returns X-Request-Id: a sane incoming id is kept, otherwise a new one', async () => {
+    const handler = withErrorHandling<[Request]>(async () => ok({}));
+    const kept = await handler(
+      new Request('http://x/a', { headers: { 'x-request-id': 'abc12345-req' } }),
+    );
+    expect(kept.headers.get('x-request-id')).toBe('abc12345-req');
+    const fresh = await handler(
+      new Request('http://x/a', { headers: { 'x-request-id': 'bad id!' } }),
+    );
+    expect(fresh.headers.get('x-request-id')).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('logs an unexpected error once, as JSON with the request id and path', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await withErrorHandling<[Request]>(async () => {
+      throw new Error('boom');
+    })(
+      new Request('http://x/api/v1/thing', {
+        method: 'POST',
+        headers: { 'x-request-id': 'req-00000001' },
+      }),
+    );
+    expect(res.status).toBe(500);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const line = JSON.parse(spy.mock.calls[0]![0] as string);
+    expect(line).toMatchObject({
+      level: 'error',
+      scope: 'unhandled',
+      msg: 'boom',
+      requestId: 'req-00000001',
+      method: 'POST',
+      path: '/api/v1/thing',
+      error: { name: 'Error', message: 'boom' },
+    });
+  });
+
+  it('expected errors are not logged', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await withErrorHandling(() => {
+      throw notFound('Thing');
+    })();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('refuses JSON bodies over the limit, declared or streamed', async () => {
+    const schema = z.object({ a: z.string() });
+    const big = JSON.stringify({ a: 'x'.repeat(300 * 1024) });
+    await expect(
+      readJson(new Request('http://x', { method: 'POST', body: big }), schema),
+    ).rejects.toMatchObject({
+      status: 413,
+      code: 'PAYLOAD_TOO_LARGE',
+    });
+    const declared = new Request('http://x', {
+      method: 'POST',
+      body: '{"a":"b"}',
+      headers: { 'content-length': String(10 * 1024 * 1024) },
+    });
+    await expect(readJson(declared, schema)).rejects.toMatchObject({ status: 413 });
+    const fine = new Request('http://x', {
+      method: 'POST',
+      body: JSON.stringify({ a: 'é'.repeat(100) }),
+    });
+    expect(await readJson(fine, schema)).toEqual({ a: 'é'.repeat(100) });
+  });
+});

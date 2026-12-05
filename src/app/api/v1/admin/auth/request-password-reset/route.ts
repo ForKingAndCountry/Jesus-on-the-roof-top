@@ -4,6 +4,7 @@ import { clientIp } from '@/lib/request';
 import { getPublicAuthLimits } from '@/server/users/rate-limit';
 import { requestResetBody } from '@/server/users/schemas';
 import { requestPasswordReset } from '@/server/users/service';
+import { log } from '@/lib/log';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +24,7 @@ export const POST = withErrorHandling(async (req: Request) => {
     try {
       await requestPasswordReset(email, ip, limits.allowResetEmail);
     } catch (error) {
-      console.error('[users] password reset request failed', error);
+      log.error('[users] password reset request failed', error);
     }
   });
   return ok({ ok: true, message: MESSAGE });

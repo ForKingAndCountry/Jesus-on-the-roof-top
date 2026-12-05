@@ -1,4 +1,5 @@
 import { revalidateTag } from 'next/cache';
+import { log } from '@/lib/log';
 
 /**
  * Cache tags used by the public API (Module 7 tags its responses with these):
@@ -39,7 +40,7 @@ export function revalidateMobilisation(
     try {
       revalidate(tag);
     } catch (error) {
-      console.error(`[cache] revalidating "${tag}" failed`, error);
+      log.error(`[cache] revalidating "${tag}" failed`, error);
     }
   }
   return tags;

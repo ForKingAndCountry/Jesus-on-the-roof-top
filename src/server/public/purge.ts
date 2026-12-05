@@ -1,6 +1,7 @@
 import { revalidateTag } from 'next/cache';
 import { getDb } from '@/lib/db';
 import { CURRENT_TAG, campaignTag, mobilisationTag } from '@/server/scheduling/cache';
+import { log } from '@/lib/log';
 
 /**
  * A campaign's name, description, dates, default CTA or hashtags changed: those appear in
@@ -25,13 +26,13 @@ export async function revalidateCampaign(
       for (const slug of [m.slug, ...m.previousSlugs]) tags.add(mobilisationTag(slug));
     }
   } catch (error) {
-    console.error('[cache] listing campaign mobilisations to purge failed', campaign.id, error);
+    log.error('[cache] listing campaign mobilisations to purge failed', campaign.id, error);
   }
   for (const tag of tags) {
     try {
       revalidate(tag);
     } catch (error) {
-      console.error(`[cache] revalidating "${tag}" failed`, error);
+      log.error(`[cache] revalidating "${tag}" failed`, error);
     }
   }
   return [...tags];

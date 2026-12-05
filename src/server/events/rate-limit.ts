@@ -3,6 +3,7 @@ import { Ratelimit } from '@upstash/ratelimit';
 import { getEnv } from '@/lib/env';
 import { getRedis } from '@/lib/redis';
 import { clientIp } from '@/lib/request';
+import { log } from '@/lib/log';
 
 /**
  * 60 requests per minute per IP (sliding window) on the event endpoints.
@@ -48,7 +49,7 @@ export function createLimiter(
       try {
         return await check(ipKey(ip, opts.secret));
       } catch (error) {
-        console.error('[events] rate limiter unavailable; allowing', error);
+        log.error('[events] rate limiter unavailable; allowing', error);
         return true;
       }
     },

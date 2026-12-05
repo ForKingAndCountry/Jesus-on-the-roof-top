@@ -1,11 +1,17 @@
 import { ZodError, type ZodType } from 'zod';
 import { AppError, invalidJson, validation } from './errors';
+import { requestIdFrom, runWithRequest } from './log';
+import { reportError } from './monitoring';
 
 export type ErrorBody = {
   error: { code: string; message: string; details?: unknown };
 };
 
 const SERVER_TIME_HEADER = 'X-Server-Time';
+const REQUEST_ID_HEADER = 'X-Request-Id';
+
+/** Largest JSON body any endpoint accepts (events have their own, smaller limit). */
+export const MAX_JSON_BYTES = 256 * 1024;
 
 function json(data: unknown, status: number, init?: ResponseInit): Response {
   const headers = new Headers(init?.headers);
@@ -54,29 +60,30 @@ function toErrorResponse(error: unknown): Response {
     return errorResponse('VALIDATION_ERROR', 'The request is not valid.', 400, zodIssues(error));
   }
 
-  // Unknown error: log it (Sentry in Module 12), never leak internals in production.
-  console.error('[unhandled]', error);
+  // Unknown error: JSON log + Sentry (with the request id); never leak internals in production.
+  reportError(error, { scope: 'unhandled' });
   const isProd = process.env.NODE_ENV === 'production';
   const details =
     !isProd && error instanceof Error ? { message: error.message, stack: error.stack } : undefined;
   return errorResponse('INTERNAL_ERROR', 'Something went wrong on our side.', 500, details);
 }
 
-/** Add X-Server-Time; copies the response if its headers are immutable (e.g. Response.redirect). */
-function withServerTime(res: Response): Response {
-  const now = new Date().toISOString();
+/** Set headers; copies the response if its headers are immutable (e.g. Response.redirect). */
+function withHeaders(res: Response, headers: Record<string, string>): Response {
   try {
-    res.headers.set(SERVER_TIME_HEADER, now);
+    for (const [k, v] of Object.entries(headers)) res.headers.set(k, v);
     return res;
   } catch {
     const copy = new Response(res.body, res);
-    copy.headers.set(SERVER_TIME_HEADER, now);
+    for (const [k, v] of Object.entries(headers)) copy.headers.set(k, v);
     return copy;
   }
 }
 
 /**
  * Wrap every route handler with this. It:
+ * - gives the request an id (incoming x-request-id / x-vercel-id, else a new one), returned as
+ *   X-Request-Id and attached to every log line and Sentry event of the request
  * - turns AppError / ZodError / unknown errors into the standard error shape
  * - adds X-Server-Time (ISO UTC) to every response, so clients can correct their clocks
  */
@@ -84,21 +91,66 @@ export function withErrorHandling<Args extends unknown[]>(
   handler: (...args: Args) => Response | Promise<Response>,
 ): (...args: Args) => Promise<Response> {
   return async (...args: Args) => {
-    let res: Response;
-    try {
-      res = await handler(...args);
-    } catch (error) {
-      res = toErrorResponse(error);
-    }
-    return withServerTime(res);
+    const req = args[0] instanceof Request ? args[0] : null;
+    const requestId = req ? requestIdFrom(req.headers) : crypto.randomUUID();
+    const ctx = {
+      requestId,
+      method: req?.method ?? 'UNKNOWN',
+      path: req ? new URL(req.url).pathname : '',
+    };
+    return runWithRequest(ctx, async () => {
+      let res: Response;
+      try {
+        res = await handler(...args);
+      } catch (error) {
+        res = toErrorResponse(error);
+      }
+      return withHeaders(res, {
+        [SERVER_TIME_HEADER]: new Date().toISOString(),
+        [REQUEST_ID_HEADER]: requestId,
+      });
+    });
   };
 }
 
-/** Read and validate a JSON body. Throws INVALID_JSON (400) or VALIDATION_ERROR (400). */
-export async function readJson<T>(req: Request, schema: ZodType<T>): Promise<T> {
+const tooLarge = (max: number) =>
+  new AppError('PAYLOAD_TOO_LARGE', `The body must be at most ${max} bytes.`, 413);
+
+/**
+ * Read a request body as text, refusing more than `max` bytes. Checks Content-Length first,
+ * then counts while streaming (a client can lie or send chunked), so a huge body is never
+ * held in memory.
+ */
+export async function readBodyText(req: Request, max = MAX_JSON_BYTES): Promise<string> {
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > max) throw tooLarge(max);
+  if (!req.body) return '';
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge(max);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/** Read and validate a JSON body (≤ 256 KB). Throws INVALID_JSON, VALIDATION_ERROR or 413. */
+export async function readJson<T>(
+  req: Request,
+  schema: ZodType<T>,
+  max = MAX_JSON_BYTES,
+): Promise<T> {
+  const text = await readBodyText(req, max);
   let raw: unknown;
   try {
-    raw = await req.json();
+    raw = JSON.parse(text);
   } catch {
     throw invalidJson();
   }

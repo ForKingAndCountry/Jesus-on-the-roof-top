@@ -1,5 +1,6 @@
 import type { ActionEvent, ShareEvent, VisitEvent } from '@/generated/prisma/client';
 import { getDb } from '@/lib/db';
+import { log } from '@/lib/log';
 
 /**
  * CSV export of the raw events (visits, share taps, other taps), streamed in pages of 2,000 so
@@ -158,7 +159,7 @@ export function csvResponse(chunks: AsyncGenerator<string>, filename: string): R
         if (done) controller.close();
         else controller.enqueue(encoder.encode(value));
       } catch (error) {
-        console.error('[stats] CSV export failed mid-stream', error);
+        log.error('[stats] CSV export failed mid-stream', error);
         controller.error(error);
       }
     },

@@ -1,7 +1,7 @@
 import { after } from 'next/server';
 import type { ZodType } from 'zod';
-import { accepted, errorResponse, withErrorHandling } from '@/lib/http';
-import { AppError, invalidJson, validation } from '@/lib/errors';
+import { accepted, errorResponse, readBodyText, withErrorHandling } from '@/lib/http';
+import { invalidJson, validation } from '@/lib/errors';
 import type { RequestFacts } from './ingest';
 import { getEventLimiter, type Limiter } from './rate-limit';
 import { MAX_BODY_BYTES, parseBatch, shareEvent, visitEvent } from './schemas';
@@ -28,19 +28,13 @@ export function requestFacts(req: Request, now = new Date()): RequestFacts {
 }
 
 async function readBody(req: Request): Promise<unknown> {
-  const declared = Number(req.headers.get('content-length') ?? 0);
-  if (declared > MAX_BODY_BYTES) throw tooLarge();
-  const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) throw tooLarge();
+  const text = await readBodyText(req, MAX_BODY_BYTES);
   try {
     return JSON.parse(text);
   } catch {
     throw invalidJson();
   }
 }
-
-const tooLarge = () =>
-  new AppError('PAYLOAD_TOO_LARGE', `The body must be at most ${MAX_BODY_BYTES} bytes.`, 413);
 
 export type EventHandlerDeps = {
   limiter: () => Limiter;

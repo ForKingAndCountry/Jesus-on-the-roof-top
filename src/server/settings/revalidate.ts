@@ -1,6 +1,7 @@
 import { revalidateTag } from 'next/cache';
 import { SITE_TAG } from '@/server/public/cached';
 import type { Settings } from './schemas';
+import { log } from '@/lib/log';
 
 /**
  * After a settings change. Every public response reads settings through the cached "site"
@@ -16,7 +17,7 @@ export function revalidateSettings(
   try {
     revalidate(SITE_TAG);
   } catch (error) {
-    console.error(`[cache] revalidating "${SITE_TAG}" failed`, error);
+    log.error(`[cache] revalidating "${SITE_TAG}" failed`, error);
   }
   return [SITE_TAG];
 }

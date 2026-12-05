@@ -9,6 +9,7 @@ import { recordAudit } from '@/server/audit/service';
 import { createLockout } from './lockout';
 import { createRedisRateLimitStorage } from './rate-limit-storage';
 import { IDLE_TIMEOUT_SECONDS, isPastMaxAge } from './session-policy';
+import { log } from '@/lib/log';
 
 /**
  * Better Auth for admin sign-in: email + password, then a 6-digit authenticator code (TOTP).
@@ -196,7 +197,7 @@ function createAuth() {
           }
         } catch (error) {
           // Redis unavailable: sign-in still works, lockout counting is skipped.
-          console.error('[auth] lockout bookkeeping failed', error);
+          log.error('[auth] lockout bookkeeping failed', error);
         }
       }),
     },

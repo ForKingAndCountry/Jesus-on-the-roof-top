@@ -23,7 +23,8 @@ publish now, `scheduleJobs()` cancels its old QStash messages and publishes new 
 
 Message ids are stored in `goLiveJobId` / `endJobId`. Editing a scheduled mobilisation back to
 review, and unpublishing, cancel them. With `MEDIA_DELIVERY=r2`, images are mirrored to R2 at
-approval (early) and again at go-live (no-op if done).
+approval (early) and again at go-live (no-op if done). With `cloudinary`, nothing is mirrored
+automatically; `POST /admin/mobilisations/{id}/mirror` does it on request (docs/media.md).
 
 Each job re-reads the row and is **idempotent**:
 

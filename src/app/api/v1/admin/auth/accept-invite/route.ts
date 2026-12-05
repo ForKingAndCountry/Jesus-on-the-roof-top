@@ -4,6 +4,7 @@ import { clientIp } from '@/lib/request';
 import { getPublicAuthLimits } from '@/server/users/rate-limit';
 import { acceptInviteBody } from '@/server/users/schemas';
 import { acceptInvite } from '@/server/users/service';
+import { log } from '@/lib/log';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,7 @@ export const POST = withErrorHandling(async (req: Request) => {
     });
     if (signIn.ok) cookies.push(...signIn.headers.getSetCookie());
   } catch (error) {
-    console.error('[users] sign-in after accepting the invitation failed', error);
+    log.error('[users] sign-in after accepting the invitation failed', error);
   }
   const headers = new Headers();
   for (const cookie of cookies) headers.append('Set-Cookie', cookie);

@@ -1,7 +1,7 @@
 import type { ZodType } from 'zod';
 import { callbackUrl, getSignatureVerifier, type SignatureVerifier } from '@/lib/qstash';
 import { AppError, validation } from '@/lib/errors';
-import { zodIssues } from '@/lib/http';
+import { readBodyText, zodIssues } from '@/lib/http';
 
 /**
  * Reads the body of a QStash callback and checks its signature (the Upstash-Signature JWT
@@ -16,7 +16,7 @@ export async function readSignedJson<T>(
   if (!verifier) {
     throw new AppError('UNAUTHORIZED', 'QStash signing keys are not configured.', 401);
   }
-  const body = await req.text();
+  const body = await readBodyText(req, 16 * 1024); // job bodies are a few ids
   const ok = await verifier.verify({
     signature: req.headers.get('upstash-signature'),
     body,

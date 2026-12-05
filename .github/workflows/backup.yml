@@ -1,0 +1,74 @@
+name: Weekly database backup
+
+# pg_dump of the production database → encrypted → private Cloudflare R2 bucket.
+# Restore steps and the Neon restore options: docs/backups.md.
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   BACKUP_DATABASE_URL   Neon DIRECT (not pooled) connection string, ideally a read-only role
+#   BACKUP_PASSPHRASE     long random passphrase; keep a copy offline (without it a dump is useless)
+#   R2_ACCOUNT_ID         Cloudflare account id
+#   R2_BACKUP_BUCKET      private bucket, NOT the public media bucket
+#   R2_BACKUP_ACCESS_KEY_ID / R2_BACKUP_SECRET_ACCESS_KEY   R2 API token limited to that bucket
+
+on:
+  schedule:
+    - cron: '30 2 * * 0' # Sundays 02:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install pg_dump 18 (must not be older than the server)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-18
+
+      - name: Dump, check, encrypt, upload
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BACKUP_BUCKET: ${{ secrets.R2_BACKUP_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          for v in BACKUP_DATABASE_URL BACKUP_PASSPHRASE R2_ACCOUNT_ID R2_BACKUP_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            [ -n "${!v}" ] || { echo "::error::Secret for $v is not set"; exit 1; }
+          done
+          PG=/usr/lib/postgresql/18/bin
+          stamp=$(date -u +%Y%m%dT%H%M%SZ)
+          file="rooftop-${stamp}.dump"
+
+          "$PG/pg_dump" --format=custom --compress=9 --no-owner --no-privileges \
+            --dbname="$BACKUP_DATABASE_URL" --file="$file"
+          # A dump that can't be listed can't be restored: fail now, not on restore day.
+          tables=$("$PG/pg_restore" --list "$file" | grep -c ' TABLE DATA ' || true)
+          [ "$tables" -gt 10 ] || { echo "::error::Dump looks incomplete ($tables tables)"; exit 1; }
+
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$file.gpg" "$file"
+          rm -f "$file"
+
+          aws s3 cp "$file.gpg" "s3://$R2_BACKUP_BUCKET/neon/$file.gpg" \
+            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
+          size=$(stat -c%s "$file.gpg")
+          rm -f "$file.gpg"
+          echo "Backed up $tables tables to neon/$file.gpg ($size bytes)" >> "$GITHUB_STEP_SUMMARY"

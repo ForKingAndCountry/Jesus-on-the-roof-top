@@ -19,6 +19,7 @@ import {
   scheduleJobs,
   type SchedulingDeps,
 } from './service';
+import { reportError } from '@/lib/monitoring';
 
 /**
  * POST /admin/mobilisations/{id}/publish-now (approver+): a scheduled mobilisation goes live
@@ -63,7 +64,10 @@ export async function publishNow(
 
   // Replace the jobs: no go-live job any more (status is live), a fresh end job if it has an end.
   await scheduleJobs(id, scheduling).catch((error) =>
-    console.error('[scheduling] re-creating jobs after publish-now failed', id, error),
+    reportError(error, {
+      scope: 'scheduling',
+      extra: { mobilisationId: id, step: 'jobs after publish-now' },
+    }),
   );
   await announceLive(id, scheduling);
   return detailDto(id, actor, deps);
@@ -111,7 +115,10 @@ export async function unpublish(
     campaign: m.campaign ? { slug: m.campaign.slug } : null,
   });
   await cancelJobs(id, scheduling).catch((error) =>
-    console.error('[scheduling] cancelling jobs after unpublish failed', id, error),
+    reportError(error, {
+      scope: 'scheduling',
+      extra: { mobilisationId: id, step: 'cancel jobs after unpublish' },
+    }),
   );
   return detailDto(id, actor, deps);
 }

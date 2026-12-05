@@ -27,6 +27,7 @@ import {
 import { assetRepo, type AssetRow } from './repo';
 import type { CompleteUploadInput } from './schemas';
 import { checkOriginal, mimeTypeFor } from './validate';
+import { log } from '@/lib/log';
 
 export type Actor = { id: string; ip: string | null };
 
@@ -423,7 +424,7 @@ export async function deleteAsset(
     mirrorKeys.length ? deps.r2()?.delete(mirrorKeys) : undefined,
   ]);
   for (const c of cleanups) {
-    if (c.status === 'rejected') console.error('[media] cleanup after delete failed', c.reason);
+    if (c.status === 'rejected') log.error('[media] cleanup after delete failed', c.reason);
   }
 }
 

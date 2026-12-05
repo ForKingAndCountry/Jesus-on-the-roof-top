@@ -32,6 +32,20 @@ vi.mock('@/lib/qstash', async (importOriginal) => {
   return { ...actual, getJobQueue: () => queue };
 });
 
+// R2 credentials are not needed: mirrorNow only checks that R2 is configured, and the copy
+// itself goes through deps.mirror, which the tests fake.
+const r2 = vi.hoisted(() => ({ configured: true }));
+vi.mock('@/server/media/r2', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/server/media/r2')>();
+  return {
+    ...actual,
+    getR2: () =>
+      r2.configured
+        ? { put: async () => {}, delete: async () => {}, publicUrl: (k: string) => k }
+        : null,
+  };
+});
+
 const enabled = Boolean(process.env.DATABASE_URL?.trim());
 const suffix = randomUUID().slice(0, 8);
 const MIN = 60_000;
@@ -313,6 +327,49 @@ describe.skipIf(!enabled)(
       ).rejects.toMatchObject({
         code: 'INVALID_TRANSITION',
       });
+    });
+
+    it('mirror now copies every image whatever MEDIA_DELIVERY says, reports failures, audits', async () => {
+      const m = await scheduled(60, null);
+      const tried: string[] = [];
+      const res = await s.mirrorNow(
+        m.id,
+        { id: adminId, ip: null },
+        {
+          ...deps(),
+          mirror: async (id: string) => {
+            tried.push(id);
+            throw new Error('bucket unreachable');
+          },
+        },
+      );
+      expect(tried).toEqual([assetId]);
+      expect(res).toEqual({
+        assets: 1,
+        mirrored: 0,
+        failed: [{ assetId, message: 'bucket unreachable' }],
+        delivery: 'cloudinary',
+      });
+
+      const ok = await s.mirrorNow(m.id, { id: adminId, ip: null }, deps());
+      expect(ok).toMatchObject({ assets: 1, mirrored: 1, failed: [] });
+      const audits = await db.auditLog.count({
+        where: { entityId: m.id, action: 'mobilisation.mirror' },
+      });
+      expect(audits).toBe(2);
+
+      await expect(
+        s.mirrorNow(randomUUID(), { id: adminId, ip: null }, deps()),
+      ).rejects.toMatchObject({ status: 404 });
+      r2.configured = false;
+      try {
+        await expect(s.mirrorNow(m.id, { id: adminId, ip: null }, deps())).rejects.toMatchObject({
+          code: 'R2_NOT_CONFIGURED',
+          status: 503,
+        });
+      } finally {
+        r2.configured = true;
+      }
     });
 
     it('internal job endpoints refuse unsigned calls (401)', async () => {

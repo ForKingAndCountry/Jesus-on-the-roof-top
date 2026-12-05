@@ -4,6 +4,7 @@ import { tooManyRequests } from '@/lib/errors';
 import { getRedis } from '@/lib/redis';
 import { clientIp } from '@/lib/request';
 import { ipKey } from '@/server/events/rate-limit';
+import { log } from '@/lib/log';
 
 /**
  * Limits on the public admin endpoints (accept invite, request reset, reset password):
@@ -30,7 +31,7 @@ export function createPublicAuthLimits(
     try {
       return await check(bucket, key);
     } catch (error) {
-      console.error('[auth] rate limiter unavailable; allowing', error);
+      log.error('[auth] rate limiter unavailable; allowing', error);
       return true;
     }
   };

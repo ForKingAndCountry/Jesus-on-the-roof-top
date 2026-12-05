@@ -2,6 +2,8 @@ import type { Prisma } from '@/generated/prisma/client';
 import { getDb } from '@/lib/db';
 import { keys, type QueuedEvent } from './ingest';
 import type { EventStore } from './store';
+import { log } from '@/lib/log';
+import { reportError } from '@/lib/monitoring';
 
 /**
  * Moves queued events from Redis to Postgres.
@@ -83,14 +85,14 @@ export async function drainQueue(opts: {
       try {
         await store.pushBack(queue, raw);
       } catch (pushError) {
-        console.error(
-          `[events] ${raw.length} events lost: insert and put-back both failed`,
-          pushError,
-        );
+        reportError(pushError, {
+          scope: 'events',
+          extra: { lost: raw.length, reason: 'insert and put-back both failed' },
+        });
       }
       break;
     }
   }
-  if (result.error) console.error('[events] flush stopped', result.error);
+  if (result.error) log.error('[events] flush stopped', result.error);
   return result;
 }

@@ -46,6 +46,10 @@ AVIF, WebP and JPEG; the copies are then cached before go-live.
   `rooftop/<assetId>/<size>.<ext>` with `Cache-Control: public, max-age=31536000, immutable`, and
   URLs point there. Sizes not mirrored yet fall back to Cloudinary. Module 6 calls the mirror
   before go-live. R2 can't choose a format per browser, so the display sizes are stored as WebP.
+- To be able to switch to `r2` during a moment, mirror beforehand while still on `cloudinary`:
+  `POST /api/v1/admin/mobilisations/{id}/mirror` (approver) copies every image of the
+  mobilisation and answers `{ assets, mirrored, failed: [{ assetId, message }], delivery }`.
+  Safe to repeat (already-mirrored sizes are skipped). Runbook: docs/runbook-moment.md.
 
 Public APIs must never reference an asset before its mobilisation is live (Module 7).
 

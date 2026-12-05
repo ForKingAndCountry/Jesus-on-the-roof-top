@@ -12,6 +12,7 @@ import {
   type RawStats,
 } from './query';
 import { INTERVALS, MAX_BUCKETS, type StatsQuery } from './schemas';
+import { log } from '@/lib/log';
 
 /**
  * Dashboard statistics for a mobilisation or a campaign (definitions in docs/stats.md).
@@ -146,7 +147,7 @@ export async function readPending(
   try {
     raw = await store().peek(keys('').queue, PENDING_MAX);
   } catch (error) {
-    console.error('[stats] Redis unavailable; showing Postgres only', error);
+    log.error('[stats] Redis unavailable; showing Postgres only', error);
     return null;
   }
   const wanted = new Set(ids);

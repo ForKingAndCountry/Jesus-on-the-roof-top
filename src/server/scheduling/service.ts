@@ -4,9 +4,13 @@ import { getEnv } from '@/lib/env';
 import { getJobQueue, type JobQueue } from '@/lib/qstash';
 import { recordAudit } from '@/server/audit/service';
 import { getDeliveryUrl, parseRenditions, RENDITION_KEYS } from '@/server/media/renditions';
+import { getR2, r2NotConfigured } from '@/server/media/r2';
 import { mirrorAssetToR2 } from '@/server/media/service';
+import { notFound } from '@/lib/errors';
 import { revalidateMobilisation, type TaggedMobilisation } from './cache';
 import { targetStatus } from './isLive';
+import { log } from '@/lib/log';
+import { reportError } from '@/lib/monitoring';
 
 /**
  * Go-live and end jobs on QStash, and the reconcile safety net. Every job is idempotent: it
@@ -67,12 +71,55 @@ const assetIdsOf = (m: Pick<JobRow, 'variants'>) => [
   ...new Set(m.variants.flatMap((v) => v.mediaItems.map((i) => i.assetId))),
 ];
 
+/**
+ * POST /admin/mobilisations/{id}/mirror: copy every image of the mobilisation to R2 now,
+ * whatever MEDIA_DELIVERY says. Run it before a big moment so that switching delivery to R2
+ * during the moment (an emergency step) serves mirrored files at once. Idempotent: sizes
+ * already mirrored are skipped.
+ */
+export async function mirrorNow(
+  id: string,
+  actor: { id: string; ip: string | null },
+  deps: SchedulingDeps = defaultSchedulingDeps,
+) {
+  if (!getR2()) throw r2NotConfigured();
+  const m = await loadJobRow(id);
+  if (!m) throw notFound('Mobilisation');
+  const ids = assetIdsOf(m);
+  const results = await Promise.allSettled(ids.map((assetId) => deps.mirror(assetId)));
+  const failed = results.flatMap((r, i) =>
+    r.status === 'rejected'
+      ? [
+          {
+            assetId: ids[i]!,
+            message: r.reason instanceof Error ? r.reason.message : String(r.reason),
+          },
+        ]
+      : [],
+  );
+  await recordAudit({
+    adminId: actor.id,
+    action: 'mobilisation.mirror',
+    entityType: 'mobilisation',
+    entityId: id,
+    after: { assets: ids.length, failed: failed.length },
+    ip: actor.ip,
+  });
+  return {
+    assets: ids.length,
+    mirrored: ids.length - failed.length,
+    failed,
+    delivery: deps.delivery(),
+  };
+}
+
 /** Mirror every image to R2 when MEDIA_DELIVERY=r2. Best effort: Cloudinary URLs are the fallback. */
 async function mirrorMedia(m: Pick<JobRow, 'variants'>, deps: SchedulingDeps) {
   if (deps.delivery() !== 'r2') return;
   const results = await Promise.allSettled(assetIdsOf(m).map((id) => deps.mirror(id)));
   for (const r of results) {
-    if (r.status === 'rejected') console.error('[scheduling] R2 mirror failed', r.reason);
+    if (r.status === 'rejected')
+      reportError(r.reason, { scope: 'scheduling', extra: { step: 'R2 mirror' } });
   }
 }
 
@@ -93,7 +140,7 @@ async function cancelAll(queue: JobQueue | null, ids: (string | null)[]) {
   if (!queue) return;
   const results = await Promise.allSettled(ids.filter(Boolean).map((id) => queue.cancel(id!)));
   for (const r of results) {
-    if (r.status === 'rejected') console.error('[scheduling] cancelling a job failed', r.reason);
+    if (r.status === 'rejected') log.error('[scheduling] cancelling a job failed', r.reason);
   }
 }
 
@@ -272,7 +319,10 @@ export async function reconcile(deps: SchedulingDeps = defaultSchedulingDeps) {
         await scheduleJobs(id, deps);
         rescheduled.push(id);
       } catch (error) {
-        console.error('[scheduling] re-creating jobs failed', id, error);
+        reportError(error, {
+          scope: 'scheduling',
+          extra: { mobilisationId: id, step: 'reconcile re-create jobs' },
+        });
       }
     }
   }

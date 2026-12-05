@@ -1,4 +1,5 @@
 import type { KeyValueStore } from '@/lib/redis';
+import { log } from '@/lib/log';
 
 /**
  * Better Auth rate-limit storage backed by Redis, so limits are shared by every serverless
@@ -17,7 +18,7 @@ export function createRedisRateLimitStorage(store: KeyValueStore) {
         const ttl = await store.ttl(redisKey);
         return { allowed: false, retryAfter: ttl > 0 ? ttl : rule.window };
       } catch (error) {
-        console.error('[auth] rate limit storage unavailable; allowing request', error);
+        log.error('[auth] rate limit storage unavailable; allowing request', error);
         return { allowed: true, retryAfter: null };
       }
     },

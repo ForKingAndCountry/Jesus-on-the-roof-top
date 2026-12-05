@@ -6,6 +6,7 @@ import { auditDiff } from '@/server/audit/diff';
 import { recordAudit } from '@/server/audit/service';
 import { readStoredMethods, type ShareMethods } from './methods';
 import type { CreatePlatformInput, UpdatePlatformInput } from './schemas';
+import { log } from '@/lib/log';
 
 /**
  * Share buttons, managed from the admin (super admin only). Every change is audit-logged and
@@ -76,7 +77,7 @@ function purge(deps: PlatformDeps) {
   try {
     deps.revalidate(PLATFORMS_TAG);
   } catch (error) {
-    console.error('[cache] revalidating "platforms" failed', error);
+    log.error('[cache] revalidating "platforms" failed', error);
   }
 }
 

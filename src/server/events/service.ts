@@ -14,6 +14,7 @@ import {
 import type { ShareEventInput, VisitEventInput } from './schemas';
 import { createUpstashEventStore, type EventStore } from './store';
 import { cachedTarget } from './targets';
+import { log } from '@/lib/log';
 
 let store: EventStore | undefined;
 const defaultStore = () => (store ??= createUpstashEventStore(getRedis()));
@@ -50,7 +51,7 @@ export async function ingest(
         ? await buildVisits(events as VisitEventInput[], facts, deps)
         : await buildTaps(events as ShareEventInput[], facts, deps);
   } catch (error) {
-    console.error(`[events] lookup failed; dropped ${events.length} events`, error);
+    log.error(`[events] lookup failed; dropped ${events.length} events`, error);
     return { recorded: 0, dropped: events.length, failed: 'lookup' };
   }
   const dropped = events.length - rows.length;
@@ -60,8 +61,8 @@ export async function ingest(
   try {
     ({ locked } = await deps.store.record(toOps(rows, facts.now, deps.prefix, randomUUID())));
   } catch (error) {
-    // Module 12 sends this to Sentry.
-    console.error(`[events] Redis unavailable; dropped ${rows.length} events`, error);
+    // Logged, not sent to Sentry: during an outage this is every request (Upstash alerts cover it).
+    log.error(`[events] Redis unavailable; dropped ${rows.length} events`, error);
     return { recorded: 0, dropped: events.length, failed: 'redis' };
   }
   const result: IngestResult = { recorded: rows.length, dropped };
@@ -86,7 +87,7 @@ export async function flushLeftovers(
     const got = await deps.store.tryLock(keys(deps.prefix).lock, randomUUID(), 30);
     if (!got) return { skipped: 'locked' };
   } catch (error) {
-    console.error('[events] Redis unavailable; flush skipped', error);
+    log.error('[events] Redis unavailable; flush skipped', error);
     return { skipped: 'redis' };
   }
   return drainQueue({

@@ -9,6 +9,7 @@ import {
   type Settings,
   type UpdateSettingsInput,
 } from './schemas';
+import { log } from '@/lib/log';
 
 export type { Settings } from './schemas';
 
@@ -33,7 +34,7 @@ export async function getSettings(
     const key = row.key as keyof Settings;
     const parsed = settingFields[key].safeParse(row.value);
     if (parsed.success) (settings as Record<string, unknown>)[key] = parsed.data;
-    else console.warn(`[settings] stored "${key}" is invalid; using the default`);
+    else log.warn(`[settings] stored "${key}" is invalid; using the default`);
   }
   return settings;
 }

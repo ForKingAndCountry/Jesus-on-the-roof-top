@@ -18,6 +18,17 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
+      # Integration tests skip themselves here (no DATABASE_URL / Redis); unit tests run.
       - run: pnpm test
+      - name: Build
+        run: pnpm build
+        env:
+          # Placeholders: the build compiles routes but never connects to anything.
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          BETTER_AUTH_SECRET: ci-placeholder-secret-at-least-32-characters
+          BETTER_AUTH_URL: http://localhost:3000
+          UPSTASH_REDIS_REST_URL: https://ci.invalid
+          UPSTASH_REDIS_REST_TOKEN: ci
