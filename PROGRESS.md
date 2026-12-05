@@ -16,7 +16,7 @@ first in every session. Don't redo finished modules.
 - [x] **8 — Platforms and settings** (2026-12-04)
 - [x] **9 — Event tracking and rate limiting** (2026-12-04)
 - [x] **10 — Statistics and export** (2026-12-05)
-- [ ] 11 — Admin users and invitations
+- [x] **11 — Admin users and invitations** (2026-12-05) — Resend keys and admin page paths to confirm
 - [ ] 12 — Hardening, docs, deployment
 
 ## Module log
@@ -296,6 +296,33 @@ events `peek` test on the dev branch. Timing on 9,981 events + 500 queued: **37 
 execution (EXPLAIN ANALYZE), 315 ms median wall time from this machine. `pnpm stats:seed`
 checked on the dev branch (50 phones added, then cleared).
 
+### Module 11 — Admin users and invitations (2026-12-05)
+
+Built (rules, links, email in `docs/admin-users.md`):
+
+- `/api/v1/admin/users` (list), `users/invite`, `users/invite/{id}` (DELETE),
+  `users/invite/{id}/resend`, `users/{id}/roles` (PATCH), `users/{id}/deactivate`,
+  `/reactivate`, `/unlock` — super admin only, all audit-logged.
+- Public, rate-limited: `/admin/auth/accept-invite` (sets the password, signs in, 2FA then
+  required), `/admin/auth/request-password-reset` (always 200, work done after the response),
+  `/admin/auth/reset-password` (signs out everywhere). Static routes beside Better Auth's
+  catch-all.
+- `src/server/users/`: `schemas.ts`, `rules.ts` (self, last super admin), `tokens.ts` (hashed
+  single-use links in `verifications`), `emails.ts` (HTML + text), `rate-limit.ts`,
+  `service.ts`, `actor.ts`. `src/lib/email.ts`: Resend over `fetch`, console fallback in dev.
+- No migration: `AdminStatus.invited` and `verifications` already existed.
+
+Tests: `users.test.ts` (input, rules, tokens, emails and escaping, Resend call and error, limits
+and fail-open). `users.integration.test.ts` on Neon + Upstash with real Better Auth: invite →
+accept → signed in → 403 until 2FA → allowed; link works once; expired and replaced links
+refused; withdraw; duplicate invite; roles (dedupe, not own, unknown scope, 403 for non-super
+admins); deactivation deletes sessions at once and blocks sign-in, reactivation; last super admin
+(inside a rolled-back transaction); password reset (same 200 for unknown and known addresses,
+once only, signed out everywhere, old password refused, 2FA still asked).
+
+Verified: typecheck, lint, unit tests, `pnpm build`; `users.integration.test.ts` 6/6 on the dev
+branch (no test admins left, real super admin untouched).
+
 ## Decisions
 
 | #   | Date       | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                 | Why                                                                                                                                                                       |
@@ -383,8 +410,22 @@ checked on the dev branch (50 phones added, then cleared).
 | D81 | 2026-12-05 | CSV: raw events from Postgres only, no anonymous device ids or event ids, `'` prefix on `= + - @`, UTF-8 BOM, CRLF, keyset pages of 2,000; every export audit-logged.                                                                                                                                                                                                                                                                    | No personal data: a device id would let a file follow one phone across moments. Formula guard against CSV injection; BOM for Excel.                                       |
 | D82 | 2026-12-05 | Stats cached 15 s with `unstable_cache` (tag `stats`) per (target, interval, from, to) and `Cache-Control: private, max-age=15`. Redis missing or down → Postgres only (`pendingIncluded: null`), never an error.                                                                                                                                                                                                                        | Prompt item 3; polling dashboards cost one query per 15 s.                                                                                                                |
 | D83 | 2026-12-05 | Module 5 `shareCount` = successful shares stored in Postgres (no queue merge, not cached).                                                                                                                                                                                                                                                                                                                                               | Cheap `groupBy` on the page's ids; a list doesn't need near-real-time numbers.                                                                                            |
+| D84 | 2026-12-05 | Invitation and reset links are our own (not Better Auth's reset): 32 random bytes, only the SHA-256 stored in `verifications` (`admin-invite:` / `admin-reset:` + hash, value = admin id), deleted in the same transaction that uses them; one live link per admin and purpose. Invite 72 h (prompt), reset 1 h.                                                                                                                         | Prompt asks for hashed tokens; Better Auth stores reset tokens in plain text. Reusing `verifications` avoids a migration.                                                 |
+| D85 | 2026-12-05 | Links carry the token in the URL fragment: `<APP_BASE_URL>/admin/accept-invite#token=…`, `/admin/reset-password#token=…`.                                                                                                                                                                                                                                                                                                                | Fragments never reach server logs or Referer headers. Page paths are an assumption for the admin frontend (open question).                                                |
+| D86 | 2026-12-05 | Accept-invite signs the admin in (Better Auth `signInEmail`, same hooks and audit) and 2FA setup is then forced by `requireAdmin`; reset does not sign in and deletes every session.                                                                                                                                                                                                                                                     | Meets the prompt's forced 2FA with one step fewer; a reset must not bypass the authenticator.                                                                             |
+| D87 | 2026-12-05 | Email through Resend's REST API with `fetch` instead of the `resend` package; console fallback outside production, 503 `EMAIL_NOT_CONFIGURED` in production. Failed invitation email → 201 with `emailSent: false`; failed resend → 502.                                                                                                                                                                                                 | One POST doesn't need an SDK. Local testing without keys. An invite isn't lost when email hiccups.                                                                        |
+| D88 | 2026-12-05 | Rules: no self role change and no self-deactivation (403); last active global super admin protected (409) under a Postgres advisory lock; super_admin only global; scoped roles accepted (`{ role, scopeType, scopeId }`) with existing region/campaign ids; deactivate only active, reactivate only deactivated, withdraw/resend only invited.                                                                                          | Prompt item 5; the lock stops two super admins removing each other at the same moment.                                                                                    |
+| D89 | 2026-12-05 | Public endpoints: 10/min per HMAC(IP) and 3 reset emails/hour per HMAC(email), fail open. Reset request always 200 with one body and the work in `after()`.                                                                                                                                                                                                                                                                              | No enumeration by answer or timing; no inbox flooding; tokens are 256-bit so a Redis outage isn't a guessing risk.                                                        |
+| D90 | 2026-12-05 | Extra: `POST /admin/users/{id}/unlock` lifts a sign-in lockout (Module 2 left `lockout.unlock` for this).                                                                                                                                                                                                                                                                                                                                | Otherwise a locked colleague waits 15 minutes during a live moment.                                                                                                       |
 
 ## Open questions for the owner
+
+- **Resend:** set `RESEND_API_KEY` and `EMAIL_FROM` (address on a domain verified in Resend) in
+  Vercel before inviting anyone in production; without them invites answer `emailSent: false`.
+- **Admin app pages:** emails link to `<APP_BASE_URL>/admin/accept-invite#token=…` and
+  `/admin/reset-password#token=…`. Confirm the paths when the admin frontend is built.
+- **Lost authenticator:** an admin who loses their phone can use a backup code; there is no
+  endpoint for a super admin to reset someone's 2FA. Add one (audit-logged) in Module 12?
 
 - **Redis counters now unused:** stats read the queue (D77), so the Module 9 per-bucket hashes
   and HyperLogLogs (`stats:*`, `uv:*`, `us:*`) are no longer read by anything. Removing them

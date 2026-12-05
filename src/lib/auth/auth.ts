@@ -42,7 +42,11 @@ const SESSION_PATHS = [
   '/change-password',
 ];
 
-/** Endpoints we don't offer (admins are created by seed/invite; reset arrives in Module 11). */
+/**
+ * Endpoints we don't offer. Admins are created by seed or invitation; password reset and
+ * invitation acceptance are our own routes (/admin/auth/request-password-reset, reset-password,
+ * accept-invite; src/server/users), which keep only a hash of each token.
+ */
 const DISABLED_PATHS = [
   '/sign-up/email',
   '/update-user',

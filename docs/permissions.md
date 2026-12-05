@@ -8,23 +8,23 @@ the UI is never the only check.
 Roles are cumulative: **analyst < editor < approver < super admin**. Each role can do everything
 the roles to its left can. One person may hold several roles.
 
-| Permission              | What it covers                                                   | Analyst | Editor | Approver | Super admin |
-| ----------------------- | ---------------------------------------------------------------- | :-----: | :----: | :------: | :---------: |
-| `admin.read`            | Read admin screens: campaigns, mobilisations, previews, comments |    ✓    |   ✓    |    ✓     |      ✓      |
-| `stats.read`            | Dashboards and CSV export                                        |    ✓    |   ✓    |    ✓     |      ✓      |
-| `campaign.write`        | Create and edit campaigns                                        |         |   ✓    |    ✓     |      ✓      |
-| `mobilisation.write`    | Create, edit (draft, in review, scheduled) and duplicate         |         |   ✓    |    ✓     |      ✓      |
-| `mobilisation.submit`   | Submit for review                                                |         |   ✓    |    ✓     |      ✓      |
-| `upload.write`          | Upload images                                                    |         |   ✓    |    ✓     |      ✓      |
-| `campaign.archive`      | Archive / unarchive campaigns                                    |         |        |    ✓     |      ✓      |
-| `mobilisation.approve`  | Approve, or return with a comment                                |         |        |    ✓     |      ✓      |
-| `mobilisation.publish`  | Publish now, unpublish                                           |         |        |    ✓     |      ✓      |
-| `mobilisation.editLive` | Edit a live mobilisation (always audit-logged)                   |         |        |    ✓     |      ✓      |
-| `mobilisation.delete`   | Delete a mobilisation (drafts only)                              |         |        |          |      ✓      |
-| `users.manage`          | Invite admins, change roles, deactivate                          |         |        |          |      ✓      |
-| `platforms.manage`      | Share buttons: on/off, order, labels, methods                    |         |        |          |      ✓      |
-| `settings.manage`       | Platform settings (approval on/off, notices…)                    |         |        |          |      ✓      |
-| `audit.read`            | Audit log                                                        |         |        |          |      ✓      |
+| Permission              | What it covers                                                        | Analyst | Editor | Approver | Super admin |
+| ----------------------- | --------------------------------------------------------------------- | :-----: | :----: | :------: | :---------: |
+| `admin.read`            | Read admin screens: campaigns, mobilisations, previews, comments      |    ✓    |   ✓    |    ✓     |      ✓      |
+| `stats.read`            | Dashboards and CSV export                                             |    ✓    |   ✓    |    ✓     |      ✓      |
+| `campaign.write`        | Create and edit campaigns                                             |         |   ✓    |    ✓     |      ✓      |
+| `mobilisation.write`    | Create, edit (draft, in review, scheduled) and duplicate              |         |   ✓    |    ✓     |      ✓      |
+| `mobilisation.submit`   | Submit for review                                                     |         |   ✓    |    ✓     |      ✓      |
+| `upload.write`          | Upload images                                                         |         |   ✓    |    ✓     |      ✓      |
+| `campaign.archive`      | Archive / unarchive campaigns                                         |         |        |    ✓     |      ✓      |
+| `mobilisation.approve`  | Approve, or return with a comment                                     |         |        |    ✓     |      ✓      |
+| `mobilisation.publish`  | Publish now, unpublish                                                |         |        |    ✓     |      ✓      |
+| `mobilisation.editLive` | Edit a live mobilisation (always audit-logged)                        |         |        |    ✓     |      ✓      |
+| `mobilisation.delete`   | Delete a mobilisation (drafts only)                                   |         |        |          |      ✓      |
+| `users.manage`          | Invite admins, change roles, deactivate, unlock (docs/admin-users.md) |         |        |          |      ✓      |
+| `platforms.manage`      | Share buttons: on/off, order, labels, methods                         |         |        |          |      ✓      |
+| `settings.manage`       | Platform settings (approval on/off, notices…)                         |         |        |          |      ✓      |
+| `audit.read`            | Audit log                                                             |         |        |          |      ✓      |
 
 ## Two-factor and session rules (apply to every role)
 
