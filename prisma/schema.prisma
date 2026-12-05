@@ -58,6 +58,13 @@ enum ShareOutcome {
   failed
 }
 
+/// Taps on the share page other than a share (Module 9).
+enum ActionType {
+  download
+  copy_caption
+  cta_click
+}
+
 enum DeviceType {
   phone
   tablet
@@ -443,6 +450,26 @@ model ShareEvent {
   @@index([mobilisationId, createdAt])
   @@index([campaignId, createdAt])
   @@map("share_events")
+}
+
+/// A download, caption copy or call-to-action tap on the share page (Module 9).
+model ActionEvent {
+  id             String     @id @default(uuid(7))
+  campaignId     String?    @map("campaign_id")
+  mobilisationId String     @map("mobilisation_id")
+  variantId      String?    @map("variant_id")
+  type           ActionType
+  /// The platform whose button led to it (download-open), when there is one.
+  platformKey    String?    @map("platform_key")
+  countryCode    String?    @map("country_code") @db.Char(2)
+  deviceType     DeviceType @default(unknown) @map("device_type")
+  osFamily       String?    @map("os_family")
+  anonDeviceId   String     @map("anon_device_id")
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([mobilisationId, createdAt])
+  @@index([campaignId, createdAt])
+  @@map("action_events")
 }
 
 /// One page view.

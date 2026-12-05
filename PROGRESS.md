@@ -14,7 +14,7 @@ first in every session. Don't redo finished modules.
 - [x] **6 — Scheduling, publish, unpublish (QStash)** (2026-12-04) — reconcile schedule to be created after the first deploy
 - [x] **7 — Public API** (2026-12-04) — share-page paths `/m/<slug>`, `/c/<slug>` assumed (D61)
 - [x] **8 — Platforms and settings** (2026-12-04)
-- [ ] 9 — Event tracking and rate limiting
+- [x] **9 — Event tracking and rate limiting** (2026-12-04) — migration `action_events` and Neon tests pending: dev-branch password rejected (see open questions)
 - [ ] 10 — Statistics and export
 - [ ] 11 — Admin users and invitations
 - [ ] 12 — Hardening, docs, deployment
@@ -238,6 +238,37 @@ whitelist, notice cleared to null. Real platforms and settings are snapshotted a
 Verified: typecheck, lint, 556 unit tests, `pnpm build`, 7 integration tests on the dev branch
 (the dev branch's platforms and settings were checked afterwards: unchanged).
 
+### Module 9 — Event tracking and rate limiting (2026-12-04)
+
+Built (details, command budget and load test in `docs/events.md`):
+
+- `POST /api/v1/events/visit` and `/events/share` (shares + `download` / `copy_caption` /
+  `cta_click` via `type`): single or batch ≤ 20, JSON or `text/plain` (sendBeacon), 202 at once,
+  work in `after()`.
+- `src/server/events/`: `schemas.ts` (per-event validation), `user-agent.ts` (device, OS,
+  in-app), `ingest.ts` (drop rules, server facts, Redis ops), `store.ts` (one Upstash pipeline),
+  `flush.ts` (LPOP 1,000 → `createMany skipDuplicates`, exactly once), `targets.ts` (cached
+  slug → ids), `rate-limit.ts` (`@upstash/ratelimit`, 60/min per hashed IP, fails open),
+  `service.ts`, `handler.ts`.
+- Reconcile job (Module 6) now also flushes leftover events.
+- New table `action_events` + enum `ActionType` (migration `20261204120000_action_events`).
+- `src/lib/uuid.ts` (UUIDv7 ids assigned at ingestion), `LOAD_TEST_TOKEN` env (optional),
+  `scripts/load/events.js` (k6, 200 events/s for 2 min).
+
+Tests: validation and batches (partial batches, limits, sendBeacon), drop rules, server facts,
+variant resolution, referrer domain, counter grouping and command counts, flush exactly once
+(overlapping flushes, failed insert put back, insert that committed but errored, time budget,
+malformed entries), Redis-down and DB-down paths (fail open), 429 without logging, limiter
+fails open, load-test bypass refused in production, User-Agent cases. `events.integration.test.ts`
+on real Upstash: one pipeline + lock, overlapping flushes with real LPOP (2,500 events, no
+duplicates), real sliding window (61st refused). Its Neon part (rows stored once) is written
+but **not yet run**.
+
+Verified: typecheck, lint, unit tests, `pnpm build`, Upstash integration (3 tests). **Not
+verified:** the migration is not applied and the Neon tests didn't run, because the dev
+branch rejects the password in `.env.local` (`28P01 password authentication failed`, both
+pooled and direct). Both need re-running once the password is fixed.
+
 ## Decisions
 
 | #   | Date       | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                 | Why                                                                                                                                                                       |
@@ -312,8 +343,25 @@ Verified: typecheck, lint, 556 unit tests, `pnpm build`, 7 integration tests on 
 | D68 | 2026-12-04 | `GET /admin/platforms` and `/admin/settings` are super admin only (prompt), not all admins.                                                                                                                                                                                                                                                                                                                                              | Matches the prompt and docs/permissions.md; can be widened to `admin.read` later if analysts need it.                                                                     |
 | D69 | 2026-12-04 | `/platforms`: data cache 300 s (tag `platforms`), CDN `s-maxage=240, stale-while-revalidate=60`. `/site`: data cache 60 s (tag `site`), CDN 30 + 30 s. Settings changes purge only `site`, because every public response reads settings through that one cached entry; an `approvalRequired`-only change purges nothing.                                                                                                                 | Prompt's 300 s for platforms holds even if a purge is lost; a site notice can be urgent, so it follows the 60 s rule.                                                     |
 | D70 | 2026-12-04 | Settings rules: `siteNotice` `{ text 1–280, level: info                                                                                                                                                                                                                                                                                                                                                                                  | warning                                                                                                                                                                   | urgent }`or null;`captionFooter`≤ 300;`shareWindowMinutes`1–10080;`defaultLocale` in the locale format (`pt-BR`). A stored value that fails validation falls back to its default with a log warning. Audit: action `settings.update`, entity `settings`, only changed keys. | Typed and safe; footer kept short because it adds to the 2,200-character caption. |
+| D71 | 2026-12-04 | Events name the mobilisation by **slug** (+ the variant's `locale` / `regionCode` as returned by the public API) instead of the prompt's `mobilisationId` / `variantId`. The server resolves ids through a cached lookup (60 s, tag `mobilisation:<slug>`).                                                                                                                                                                              | Module 7 never exposes database ids (D57-D64 whitelist); the slug is what the page has.                                                                                   |
+| D72 | 2026-12-04 | Other taps go to `/events/share` with `type` (`download`, `copy_caption`, `cta_click`; default `share`) and are stored in a new `action_events` table.                                                                                                                                                                                                                                                                                   | They have no method or outcome, so they don't fit `share_events`; one endpoint keeps the page simple.                                                                     |
+| D73 | 2026-12-04 | Drop rules: visits kept for live, upcoming and past (state computed by the server); shares and taps only for live or past; unknown, hidden or disabled-platform events dropped after the 202. Counters are one Redis hash per mobilisation per 5-minute bucket (`stats:<id>:<bucket>`: visits, shares, shares:<platform>, fallback, failed, country:<cc> for shares, action:<type>), TTL 8 days; HyperLogLogs `uv:`/`us:` TTL 30 days.   | A hash per bucket = one EXPIRE and far fewer keys than one key per counter; countdown visits are worth counting (`VisitState` has `upcoming`).                            |
+| D74 | 2026-12-04 | Exactly-once flush: ids (UUIDv7) assigned at ingestion + atomic LPOP + `createMany({ skipDuplicates })`; a failed insert is pushed back. The flush lock is taken inside the same pipeline (no extra round trip); the winner drains up to 20 batches / 20 s. Reconcile flushes leftovers.                                                                                                                                                 | No duplicates even when flushes overlap or an insert is retried; no QStash messages spent on flushing.                                                                    |
+| D75 | 2026-12-04 | Rate limit 60/min per IP, keyed by HMAC(IP) (IP never stored, not even in Redis), in-memory cache of blocked keys, 1 s timeout, fails open. No IP (not on Vercel) = not limited. `LOAD_TEST_TOKEN` header bypass, ignored when `VERCEL_ENV=production`. Added **`@upstash/ratelimit`** (named in the prompt).                                                                                                                            | Counting must never block sharing; a single k6 machine could otherwise not reach 200 events/s.                                                                            |
+| D76 | 2026-12-04 | Small hand-written User-Agent parser (device type, OS family, in-app browser) instead of a library.                                                                                                                                                                                                                                                                                                                                      | Three derived values only; a full parser is large for no benefit.                                                                                                         |
 
 ## Open questions for the owner
+
+- **Neon dev-branch password (blocking):** the password in `.env.local` is rejected by Neon
+  (`28P01`), over both the pooled and the direct connection. Probably the credential rotation
+  (see the last item). Update `DATABASE_URL` and `DIRECT_URL` in `.env.local`, then run
+  `pnpm db:deploy` (applies `action_events`) and the Module 9 Neon tests.
+- **Shared mobile IPs (CGNAT):** many phones in Nigeria and Ghana share one public IP. The
+  prompt's 60 requests/min per IP can then drop real visitors' events (only counting is
+  affected, never sharing). Consider raising it for the first big moment, or keying on IP +
+  anonDeviceId.
+- **Upstash plan:** switch to pay-as-you-go before the first moment expected above ~20,000
+  visitors (budget in `docs/events.md`).
 
 - **Share page URLs:** the API assumes `/m/<slug>` for a mobilisation and `/c/<slug>` for a
   campaign, on the domain in `PUBLIC_SITE_URL`. Confirm the paths and the public domain.

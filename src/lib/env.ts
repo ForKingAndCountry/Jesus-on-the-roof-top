@@ -46,6 +46,9 @@ export const envSchema = z.object({
   UPSTASH_REDIS_REST_URL: req(url()),
   UPSTASH_REDIS_REST_TOKEN: req(str()),
 
+  /** Lets a k6 load test past the event rate limit; ignored in production (Module 9). */
+  LOAD_TEST_TOKEN: opt(z.string().min(16)),
+
   // --- Upstash QStash (Module 6) ---
   /** Regional QStash endpoint, e.g. https://qstash-eu-central-1.upstash.io (default: US). */
   QSTASH_URL: opt(url()),
