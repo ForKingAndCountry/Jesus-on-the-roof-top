@@ -2,6 +2,7 @@ import { Prisma } from '@/generated/prisma/client';
 import type { MobilisationStatus } from '@/generated/prisma/enums';
 import type { RoleGrant } from '@/lib/auth/permissions';
 import { getDb } from '@/lib/db';
+import { shareCounts } from '@/server/stats/share-counts';
 import { getEnv } from '@/lib/env';
 import { AppError, businessRule, conflict, notFound } from '@/lib/errors';
 import { recordAudit } from '@/server/audit/service';
@@ -69,7 +70,12 @@ export type VariantDto = ReturnType<typeof toVariantDto>;
 
 export function toMobilisationDto(
   m: MobilisationDetailRow,
-  ctx: { roles: readonly RoleGrant[]; settings: Settings; delivery: 'cloudinary' | 'r2' },
+  ctx: {
+    roles: readonly RoleGrant[];
+    settings: Settings;
+    delivery: 'cloudinary' | 'r2';
+    shareCount?: number;
+  },
 ) {
   return {
     id: m.id,
@@ -94,8 +100,8 @@ export function toMobilisationDto(
     approvedAt: iso(m.approvedAt),
     publishedAt: iso(m.publishedAt),
     unpublishedAt: iso(m.unpublishedAt),
-    /** Placeholder until Module 10 (statistics). */
-    shareCount: 0,
+    /** Share taps that started a share (Module 10; Postgres, so a few seconds behind live). */
+    shareCount: ctx.shareCount ?? 0,
     commentCount: m._count.comments,
     variants: m.variants.map((v) => toVariantDto(v, ctx.delivery)),
     /** What the signed-in admin can do now (for the admin UI's buttons). */
@@ -160,8 +166,17 @@ export async function loadOr404(id: string, db: Tx = getDb()) {
 }
 
 export async function detailDto(id: string, actor: Actor, deps: MobilisationDeps) {
-  const [m, settings] = await Promise.all([loadOr404(id), deps.settings()]);
-  return toMobilisationDto(m, { roles: actor.roles, settings, delivery: deps.delivery() });
+  const [m, settings, counts] = await Promise.all([
+    loadOr404(id),
+    deps.settings(),
+    shareCounts([id]),
+  ]);
+  return toMobilisationDto(m, {
+    roles: actor.roles,
+    settings,
+    delivery: deps.delivery(),
+    shareCount: counts.get(id) ?? 0,
+  });
 }
 
 /** The campaign must exist and be active (422 with the field, since it's a body reference). */

@@ -28,6 +28,8 @@ export interface EventStore {
   pushBack(key: string, values: string[]): Promise<void>;
   /** SET key token NX EX seconds (used by the reconcile job). */
   tryLock(key: string, token: string, seconds: number): Promise<boolean>;
+  /** LRANGE key 0 max-1: reads queued events without removing them (Module 10 live stats). */
+  peek(key: string, max: number): Promise<string[]>;
 }
 
 /** Number of Redis commands record() will send (for the budget in docs/events.md). */
@@ -62,6 +64,9 @@ export function createUpstashEventStore(redis: Redis): EventStore {
     },
     async tryLock(key, token, seconds) {
       return (await redis.set(key, token, { nx: true, ex: seconds })) === 'OK';
+    },
+    async peek(key, max) {
+      return ((await redis.lrange<unknown>(key, 0, max - 1)) ?? []).map(asText);
     },
   };
 }

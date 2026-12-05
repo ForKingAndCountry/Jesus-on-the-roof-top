@@ -1,5 +1,6 @@
 import type { Prisma } from '@/generated/prisma/client';
 import { getDb } from '@/lib/db';
+import { shareCounts } from '@/server/stats/share-counts';
 import { businessRule, conflict, notFound, validation } from '@/lib/errors';
 import { toPage, type Page } from '@/lib/pagination';
 import { auditDiff } from '@/server/audit/diff';
@@ -46,7 +47,7 @@ const slugTaken = (slug: string) =>
 
 // ───────────────────────────── list / get ─────────────────────────────
 
-function toListItem(m: MobilisationListRow, delivery: 'cloudinary' | 'r2') {
+function toListItem(m: MobilisationListRow, delivery: 'cloudinary' | 'r2', shareCount = 0) {
   const firstImage = m.variants[0]?.mediaItems[0]?.asset;
   return {
     id: m.id,
@@ -66,8 +67,8 @@ function toListItem(m: MobilisationListRow, delivery: 'cloudinary' | 'r2') {
     thumbnailUrl: firstImage
       ? getDeliveryUrl(parseRenditions(firstImage.renditions), 'display_small', delivery)
       : null,
-    /** Placeholder until Module 10 (statistics). */
-    shareCount: 0,
+    /** Share taps that started a share (Module 10; Postgres, so a few seconds behind live). */
+    shareCount,
     createdAt: m.createdAt.toISOString(),
     updatedAt: m.updatedAt.toISOString(),
   };
@@ -80,8 +81,9 @@ export async function listMobilisations(
   deps: MobilisationDeps = defaultDeps,
 ): Promise<Page<MobilisationListItem>> {
   const page = toPage(await mobilisationRepo.list(query), query.limit);
+  const counts = await shareCounts(page.items.map((m) => m.id));
   return {
-    items: page.items.map((m) => toListItem(m, deps.delivery())),
+    items: page.items.map((m) => toListItem(m, deps.delivery(), counts.get(m.id) ?? 0)),
     nextCursor: page.nextCursor,
   };
 }

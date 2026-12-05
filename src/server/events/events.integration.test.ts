@@ -101,6 +101,16 @@ describe.skipIf(!hasRedis)('events on Upstash Redis', { timeout: 120_000 }, () =
     expect(await redis.llen(k.queue)).toBe(0);
   });
 
+  it('peek (stats) reads the queue without removing anything', async () => {
+    const store = createUpstashEventStore(redis);
+    const k = keys(`${prefix}peek:`);
+    const lines = Array.from({ length: 5 }, (_, i) => JSON.stringify(visit(i)));
+    await store.pushBack(k.queue, lines);
+    expect(await store.peek(k.queue, 3)).toEqual(lines.slice(0, 3));
+    expect(await store.peek(k.queue, 100)).toEqual(lines);
+    expect(await redis.llen(k.queue)).toBe(5);
+  });
+
   it('sliding window: the 61st request in a minute is refused', async () => {
     const { Ratelimit } = await import('@upstash/ratelimit');
     const { createLimiter } = await import('./rate-limit');

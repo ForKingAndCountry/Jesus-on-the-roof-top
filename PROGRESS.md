@@ -14,8 +14,8 @@ first in every session. Don't redo finished modules.
 - [x] **6 — Scheduling, publish, unpublish (QStash)** (2026-12-04) — reconcile schedule to be created after the first deploy
 - [x] **7 — Public API** (2026-12-04) — share-page paths `/m/<slug>`, `/c/<slug>` assumed (D61)
 - [x] **8 — Platforms and settings** (2026-12-04)
-- [x] **9 — Event tracking and rate limiting** (2026-12-04) — migration `action_events` and Neon tests pending: dev-branch password rejected (see open questions)
-- [ ] 10 — Statistics and export
+- [x] **9 — Event tracking and rate limiting** (2026-12-04)
+- [x] **10 — Statistics and export** (2026-12-05)
 - [ ] 11 — Admin users and invitations
 - [ ] 12 — Hardening, docs, deployment
 
@@ -261,13 +261,40 @@ variant resolution, referrer domain, counter grouping and command counts, flush 
 malformed entries), Redis-down and DB-down paths (fail open), 429 without logging, limiter
 fails open, load-test bypass refused in production, User-Agent cases. `events.integration.test.ts`
 on real Upstash: one pipeline + lock, overlapping flushes with real LPOP (2,500 events, no
-duplicates), real sliding window (61st refused). Its Neon part (rows stored once) is written
-but **not yet run**.
+duplicates), real sliding window (61st refused). Its Neon part checks rows are stored once.
 
-Verified: typecheck, lint, unit tests, `pnpm build`, Upstash integration (3 tests). **Not
-verified:** the migration is not applied and the Neon tests didn't run, because the dev
-branch rejects the password in `.env.local` (`28P01 password authentication failed`, both
-pooled and direct). Both need re-running once the password is fixed.
+Verified: typecheck, lint, unit tests, `pnpm build`; `events.integration.test.ts` 4/4 (3 on
+Upstash, 1 on Neon). On 2026-12-05 the old dev branch (`ep-long-lake…`) rejected its password;
+the owner created a new dev branch (`ep-round-shape…`): migrations `admin_auth` and
+`action_events` applied there with `pnpm db:deploy`, seed re-run (super admin must set up 2FA
+again).
+
+### Module 10 — Statistics and export (2026-12-05)
+
+Built (definitions, method, measurements in `docs/stats.md`):
+
+- `GET /api/v1/admin/mobilisations/{id}/stats` and `/admin/campaigns/{id}/stats`
+  (`?interval=1m|5m|15m|1h|1d&from=&to=`, analyst+, campaign scope checked): totals, byPlatform,
+  byCountry, timeseries; the campaign adds `perMobilisation`. Cached 15 s.
+- `GET …/stats.csv` for both: streamed CSV of the raw events, no device ids, formula-safe,
+  audit-logged (`stats.export`).
+- `src/server/stats/`: `query.ts` (one SQL statement, queued Redis events merged in),
+  `service.ts`, `schemas.ts`, `csv.ts`, `share-counts.ts`, `fake-events.ts` (seeded generator).
+- Module 5 list and detail now show the real share count (successful shares).
+- `EventStore.peek` (LRANGE, read-only) for the queue; `scripts/seed-events.ts`
+  (`pnpm stats:seed`, dry run by default, `--clear`, refuses production).
+
+Tests: `stats.test.ts` (parameters, ratios, queue reader incl. Redis down / not configured,
+CSV escaping and formula guard, generator). `stats.integration.test.ts` on Neon: hand-made
+fixture with every metric worked out by hand (queued events, a queued event already flushed,
+window, campaign, Redis down, share counts); 9,981 generated events + 500 queued compared with an
+independent JS calculation; routes (401, 404, 400 too many points, CSV content, audit entry).
+Upstash `peek` added to `events.integration.test.ts`.
+
+Verified: typecheck, lint, unit tests, `pnpm build`; `stats.integration.test.ts` 10/10 and the
+events `peek` test on the dev branch. Timing on 9,981 events + 500 queued: **37 ms** Postgres
+execution (EXPLAIN ANALYZE), 315 ms median wall time from this machine. `pnpm stats:seed`
+checked on the dev branch (50 phones added, then cleared).
 
 ## Decisions
 
@@ -349,13 +376,21 @@ pooled and direct). Both need re-running once the password is fixed.
 | D74 | 2026-12-04 | Exactly-once flush: ids (UUIDv7) assigned at ingestion + atomic LPOP + `createMany({ skipDuplicates })`; a failed insert is pushed back. The flush lock is taken inside the same pipeline (no extra round trip); the winner drains up to 20 batches / 20 s. Reconcile flushes leftovers.                                                                                                                                                 | No duplicates even when flushes overlap or an insert is retried; no QStash messages spent on flushing.                                                                    |
 | D75 | 2026-12-04 | Rate limit 60/min per IP, keyed by HMAC(IP) (IP never stored, not even in Redis), in-memory cache of blocked keys, 1 s timeout, fails open. No IP (not on Vercel) = not limited. `LOAD_TEST_TOKEN` header bypass, ignored when `VERCEL_ENV=production`. Added **`@upstash/ratelimit`** (named in the prompt).                                                                                                                            | Counting must never block sharing; a single k6 machine could otherwise not reach 200 events/s.                                                                            |
 | D76 | 2026-12-04 | Small hand-written User-Agent parser (device type, OS family, in-app browser) instead of a library.                                                                                                                                                                                                                                                                                                                                      | Three derived values only; a full parser is large for no benefit.                                                                                                         |
+| D77 | 2026-12-05 | Live numbers merge the **queued events** (`LRANGE events:queue`, up to 10,000) into the SQL as JSON, skipping ids already stored, instead of adding the Redis counters to Postgres totals (prompt item 3).                                                                                                                                                                                                                               | Exact and never double-counted while a flush runs; unique counts, the median and any `from`/`to` window work the same way. Counters can't do any of that.                 |
+| D78 | 2026-12-05 | All stats in **one `$queryRaw` statement** returning JSON; no views or new indexes (existing `(mobilisation_id, created_at)` suffice: 37 ms on 10k events).                                                                                                                                                                                                                                                                              | One round trip; nothing to migrate.                                                                                                                                       |
+| D79 | 2026-12-05 | Definitions: successful share = outcome `started` or `fallback`; `uniqueSharers` counts successful sharers only; `sharesPerSharer` = successful / uniqueSharers; `fallbackRate` = fallback / successful; median per (device, mobilisation), share not before visit; `countries` from visits and shares; campaign uniques are distinct across the campaign. Ratios 4 decimals, null on zero.                                              | The prompt names the metrics without defining them; a failed tap is not a share.                                                                                          |
+| D80 | 2026-12-05 | Extra `totals.actions` (download, copy caption, CTA taps) and `pendingIncluded` / `generatedAt` / `interval` / `from` / `to` in the response. `?from=&to=` (to exclusive) added; series capped at 2,000 points (400 above).                                                                                                                                                                                                              | The Module 9 action events would otherwise be invisible; the window and cap keep 1-minute series usable and bounded.                                                      |
+| D81 | 2026-12-05 | CSV: raw events from Postgres only, no anonymous device ids or event ids, `'` prefix on `= + - @`, UTF-8 BOM, CRLF, keyset pages of 2,000; every export audit-logged.                                                                                                                                                                                                                                                                    | No personal data: a device id would let a file follow one phone across moments. Formula guard against CSV injection; BOM for Excel.                                       |
+| D82 | 2026-12-05 | Stats cached 15 s with `unstable_cache` (tag `stats`) per (target, interval, from, to) and `Cache-Control: private, max-age=15`. Redis missing or down → Postgres only (`pendingIncluded: null`), never an error.                                                                                                                                                                                                                        | Prompt item 3; polling dashboards cost one query per 15 s.                                                                                                                |
+| D83 | 2026-12-05 | Module 5 `shareCount` = successful shares stored in Postgres (no queue merge, not cached).                                                                                                                                                                                                                                                                                                                                               | Cheap `groupBy` on the page's ids; a list doesn't need near-real-time numbers.                                                                                            |
 
 ## Open questions for the owner
 
-- **Neon dev-branch password (blocking):** the password in `.env.local` is rejected by Neon
-  (`28P01`), over both the pooled and the direct connection. Probably the credential rotation
-  (see the last item). Update `DATABASE_URL` and `DIRECT_URL` in `.env.local`, then run
-  `pnpm db:deploy` (applies `action_events`) and the Module 9 Neon tests.
+- **Redis counters now unused:** stats read the queue (D77), so the Module 9 per-bucket hashes
+  and HyperLogLogs (`stats:*`, `uv:*`, `us:*`) are no longer read by anything. Removing them
+  would save several billed Redis commands (HINCRBY, EXPIRE, PFADD) on every event request. Keep them (e.g. for a future live
+  ticker) or remove them in Module 12?
+
 - **Shared mobile IPs (CGNAT):** many phones in Nigeria and Ghana share one public IP. The
   prompt's 60 requests/min per IP can then drop real visitors' events (only counting is
   affected, never sharing). Consider raising it for the first big moment, or keying on IP +

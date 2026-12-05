@@ -70,6 +70,10 @@ export function createMemoryEventStore() {
       locks.set(key, token);
       return true;
     },
+    async peek(key, max) {
+      fail();
+      return (lists.get(key) ?? []).slice(0, max);
+    },
     hash: (key) => Object.fromEntries(hashes.get(key) ?? []),
     unique: (key) => sets.get(key)?.size ?? 0,
     list: (key) => [...(lists.get(key) ?? [])],
