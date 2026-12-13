@@ -6,9 +6,9 @@ time; afterwards a deploy is just a push to `main`.
 
 ## 0. Before the first push
 
-- `other prompts for external platforms connection` (credentials) is in the git history from
-  "Module 1: database schema". **Rotate** every key it contains (Neon passwords, Upstash Redis
-  token, QStash token and signing keys) or rewrite history before pushing to GitHub.
+- Check no secret is in git: `git log --all --oneline -- .env.local "other prompts for external platforms connection"`
+  must print nothing (the credentials file was removed from history on 2026-12-05). Keys that
+  were ever shared outside this machine should be rotated anyway.
 - Make the GitHub repository private.
 
 ## 1. Neon (database)

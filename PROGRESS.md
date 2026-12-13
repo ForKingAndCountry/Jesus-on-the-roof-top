@@ -476,9 +476,8 @@ anywhere yet: its go-live step needs QStash to reach the server, which it can't 
 
 ## Open questions for the owner
 
-- **Before the first push:** rotate the credentials committed in "Module 1: database schema"
-  (or rewrite history), delete `.env.local.bak`, and set up 2FA for the seeded super admin on
-  the dev branch.
+- **Before the first push:** history is clean (see the last item); delete `.env.local.bak`, and
+  set up 2FA for the seeded super admin on the dev branch.
 - **Staging load test** (`docs/load-test-report.md`) and the **production acceptance run**
   (`pnpm smoke`, docs/deploy.md step 11): yours to run once deployed; please send the numbers
   so the report can be filled in.
@@ -515,6 +514,6 @@ anywhere yet: its go-live step needs QStash to reach the server, which it can't 
 - Ask Vercel whether the Hobby plan applies before public launch (see build-prompts note 2).
 - MLR 2026 real dates and registration link (the seed uses a placeholder URL).
 - Accept scrypt instead of Argon2 for admin passwords (D24)?
-- `other prompts for external platforms connection` (credentials) was committed in
-  "Module 1: database schema" and is now untracked. Before the first push to GitHub, either
-  remove it from history or rotate the Neon, Upstash and QStash credentials.
+- Credentials file: removed from git history on 2026-12-05 (`git filter-branch`; every commit
+  hash changed, code identical). It was never pushed. Rotating the Neon, Upstash and QStash
+  keys is still wise if the values were ever pasted or shared anywhere else.
